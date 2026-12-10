@@ -45,7 +45,7 @@ pub fn permission_status(granted: Option<bool>) -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-mod macos_platform_probe {
+pub(crate) mod macos_platform_probe {
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
         fn AXIsProcessTrusted() -> bool;
@@ -66,17 +66,17 @@ mod macos_platform_probe {
     /// kIOHIDAccessTypeGranted; `1` is denied and `2` is unknown (also denied until granted).
     const IOHID_ACCESS_TYPE_GRANTED: u32 = 0;
 
-    pub fn accessibility_granted() -> Option<bool> {
+    pub(crate) fn accessibility_granted() -> Option<bool> {
         Some(unsafe { AXIsProcessTrusted() })
     }
 
-    pub fn input_monitoring_granted() -> Option<bool> {
+    pub(crate) fn input_monitoring_granted() -> Option<bool> {
         Some(unsafe {
             IOHIDCheckAccess(IOHID_REQUEST_TYPE_LISTEN_EVENT) == IOHID_ACCESS_TYPE_GRANTED
         })
     }
 
-    pub fn screen_audio_recording_granted() -> Option<bool> {
+    pub(crate) fn screen_audio_recording_granted() -> Option<bool> {
         Some(unsafe { CGPreflightScreenCaptureAccess() })
     }
 }
@@ -2524,10 +2524,6 @@ async fn start_server_inner(
                     );
                     let union = union_rect(&fresh_monitors);
                     let (norm_x, norm_y) = normalize_in_union(pos, &union);
-                    // --- SPEC-36 ---
-                    let entry_scale =
-                        super::monitors::effective_scale_at(&fresh_monitors, pos.0, pos.1);
-                    // --- /SPEC-36 ---
 
                     if debug_log::is_enabled() {
                         debug_log::record_event(debug_log::DebugEvent::ReceiverEnter {
@@ -2539,6 +2535,13 @@ async fn start_server_inner(
                             hwnd: debug_log::foreground_hwnd_raw(),
                         });
                     }
+
+                    // --- SPEC-36 ---
+                    // Reset before caching: a fresh session must re-derive the
+                    // entry monitor's bounds and scale.
+                    injector::reset_macos_injection_state();
+                    injector::retarget_pointer_monitor(&fresh_monitors, pos.0, pos.1);
+                    // --- /SPEC-36 ---
 
                     if let Ok(mut st) = rx_state_pkt.lock() {
                         st.is_entered = true;
@@ -2561,8 +2564,7 @@ async fn start_server_inner(
                     // screen edge (desktop/taskbar), so focusing the window under it would
                     // send typed keys to the desktop until the user clicks something.
                     // --- SPEC-36 ---
-                    injector::reset_macos_injection_state();
-                    injector::set_pointer_target_scale(entry_scale);
+                    // Scale/bounds were cached above from the entry monitor.
                     // --- /SPEC-36 ---
                     injector::set_cursor_position(pos.0, pos.1);
                     // --- SPEC-25c ---
@@ -2951,10 +2953,15 @@ async fn start_server_inner(
                                 ref mut drag_edge_hold_until,
                                 ..
                             } = *st;
+                            // --- SPEC-36 ---
+                            // Wire pixels -> logical points once per aggregated batch;
+                            // identity on Windows.
+                            let (step_dx, step_dy) = injector::scale_wire_delta(agg_dx, agg_dy);
+                            // --- /SPEC-36 ---
                             if has_seams {
                                 match receiver_step_with_seams(
                                     cur,
-                                    (agg_dx, agg_dy),
+                                    (step_dx, step_dy),
                                     monitors,
                                     seams,
                                     dwell_ms,
@@ -2964,6 +2971,9 @@ async fn start_server_inner(
                                     now_ms,
                                 ) {
                                     ReceiverSeamStep::Move(pos) => {
+                                        // --- SPEC-36 ---
+                                        injector::retarget_pointer_monitor(monitors, pos.0, pos.1);
+                                        // --- /SPEC-36 ---
                                         *drag_edge_hold_until = None;
                                         let emit_pos = if st.last_pos_emit.is_none_or(|t| {
                                             t.elapsed() >= Duration::from_millis(50)
@@ -3022,7 +3032,7 @@ async fn start_server_inner(
                             } else {
                                 match receiver_step_with_dwell(
                                     cur,
-                                    (agg_dx, agg_dy),
+                                    (step_dx, step_dy),
                                     monitors,
                                     entry_edge,
                                     dwell_ms,
@@ -3031,6 +3041,9 @@ async fn start_server_inner(
                                     now_ms,
                                 ) {
                                     ReceiverStep::Move(pos) => {
+                                        // --- SPEC-36 ---
+                                        injector::retarget_pointer_monitor(monitors, pos.0, pos.1);
+                                        // --- /SPEC-36 ---
                                         *drag_edge_hold_until = None;
                                         let emit_pos = if st.last_pos_emit.is_none_or(|t| {
                                             t.elapsed() >= Duration::from_millis(50)

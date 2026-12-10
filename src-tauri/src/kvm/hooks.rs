@@ -63,13 +63,13 @@ const WATCHDOG_CURSOR_DRIFT_STALE_MS: u32 = 500;
 const BLOCKED_NOTICE_COOLDOWN_MS: u64 = 1000;
 #[cfg(any(windows, test))]
 const TIMER_BLOCKED_NOTICE_COOLDOWN_MS: u64 = 5000;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, target_os = "macos"))]
 const ENGAGE_HANDOFF_DEBOUNCE_MS: u64 = 300;
 /// Short post-return hysteresis: require moving >= 16 px into Main PC or waiting
 /// 150 ms before a new edge dwell/leap can arm on the same seam edge.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, target_os = "macos"))]
 const RETURN_REARM_COOLDOWN_MS: u64 = 150;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, target_os = "macos"))]
 const RETURN_REARM_ESCAPE_PX: i32 = 16;
 #[cfg(windows)]
 const SUPPRESSED_NOTE_COOLDOWN_MS: u64 = 1000;
@@ -630,6 +630,7 @@ pub(crate) fn trapped_mouse_delta(
     }
 }
 
+#[cfg(any(windows, test, target_os = "macos"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PostReturnHysteresis {
     Inactive,
@@ -639,7 +640,7 @@ enum PostReturnHysteresis {
     ClearedByEdgeChange,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
 fn evaluate_post_return_hysteresis(
     active: bool,
@@ -699,7 +700,7 @@ fn maybe_clear_post_return_hysteresis_on_move(cursor_pos: (i32, i32), now_ms: u6
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test, target_os = "macos"))]
 fn check_post_return_hysteresis(cursor_pos: (i32, i32), candidate_edge: Edge, now_ms: u64) -> bool {
     let active = POST_RETURN_HYSTERESIS_ACTIVE.load(Ordering::Acquire);
     if !active {
@@ -832,6 +833,10 @@ impl HookController {
             apply_trap_event(TrapEvent::ForceRelease);
             reset_dwell_and_drag_state();
             notify_hook_thread_restore();
+            // --- SPEC-36 ---
+            #[cfg(target_os = "macos")]
+            super::hooks_macos::restore_cursor_association();
+            // --- /SPEC-36 ---
         } else {
             let _ = apply_trap_event(TrapEvent::RequestEngage);
         }
@@ -894,9 +899,16 @@ impl HookController {
         }
         #[cfg(not(windows))]
         {
-            let _ = apply_trap_event(TrapEvent::CompleteReturn {
-                expected_gen: new_gen,
-            });
+            // --- SPEC-36 ---
+            #[cfg(target_os = "macos")]
+            super::hooks_macos::complete_return(rx, ry, new_gen);
+            #[cfg(all(not(windows), not(target_os = "macos")))]
+            {
+                let _ = apply_trap_event(TrapEvent::CompleteReturn {
+                    expected_gen: new_gen,
+                });
+            }
+            // --- /SPEC-36 ---
         }
     }
 
@@ -1207,6 +1219,15 @@ impl HookController {
         }
 
         if HOOK_ACTIVE.swap(true, Ordering::SeqCst) {
+            // --- SPEC-36 ---
+            // The macOS tap thread exits when CGEventTapCreate was refused (TCC
+            // permission granted after the link started). A later start_hooks()
+            // must retry the tap instead of returning on the cached flag.
+            #[cfg(target_os = "macos")]
+            if !super::hooks_macos::is_tap_running() {
+                super::hooks_macos::start();
+            }
+            // --- /SPEC-36 ---
             return;
         }
 
@@ -2021,6 +2042,22 @@ pub(crate) fn macos_trap_center() -> (i32, i32) {
     )
 }
 
+/// Bottom-right corner of the trapped monitor: the pointer parks there while the
+/// tap hides it, so a refused `hide_cursor` does not leave a sprite mid-screen.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_park_corner() -> (i32, i32) {
+    let x = TRAP_MON_X.load(Ordering::Relaxed);
+    let y = TRAP_MON_Y.load(Ordering::Relaxed);
+    let w = TRAP_MON_W.load(Ordering::Relaxed);
+    let h = TRAP_MON_H.load(Ordering::Relaxed);
+    (x + (w - 1).max(0), y + (h - 1).max(0))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_pending_entry_edge() -> &'static str {
+    Edge::from_u8(PENDING_ENGAGE_ENTRY_EDGE.load(Ordering::Relaxed)).as_str()
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn macos_send_packet(pkt: KvmPacket) {
     try_send_packet(pkt);
@@ -2111,6 +2148,62 @@ pub(crate) fn macos_release_all_tracked_inputs() {
     if let Ok(mut tracker) = controller_tracker().try_lock() {
         let _ = tracker.release_all();
     }
+}
+
+/// Builds the `CursorEnter` the Linked PC needs to accept this session's
+/// deltas (identical fields to the Windows engage path).
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_take_pending_cursor_enter_packet() -> KvmPacket {
+    let to_edge = Edge::from_u8(PENDING_ENGAGE_ENTRY_EDGE.load(Ordering::Relaxed));
+    let relative_y = f32::from_bits(PENDING_ENGAGE_REL_Y.load(Ordering::Relaxed));
+    let dwell_ms = RESISTANCE_MS.load(Ordering::Relaxed) as u32;
+    let deadzone_px = DEADZONE_PX.load(Ordering::Relaxed);
+    let (target_monitor, along_px) = if PENDING_ENGAGE_HAS_SEAM.swap(false, Ordering::AcqRel) {
+        let mon = pending_engage_target_mon()
+            .try_lock()
+            .ok()
+            .map(|g| g.clone())
+            .filter(|s| !s.is_empty());
+        let along = mon
+            .as_ref()
+            .map(|_| PENDING_ENGAGE_ALONG_PX.load(Ordering::Relaxed));
+        (mon, along)
+    } else {
+        (None, None)
+    };
+    KvmPacket::CursorEnter {
+        edge: to_edge.as_str().to_string(),
+        relative_y,
+        dwell_ms,
+        deadzone_px,
+        target_monitor,
+        along_px,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_deadzone_px() -> i32 {
+    DEADZONE_PX.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_reset_edge_dwell() {
+    EDGE_DWELL_START.store(0, Ordering::Relaxed);
+    EDGE_DWELL_SEAM_IDX.store(-1, Ordering::Relaxed);
+}
+
+/// Restarts the dwell timer whenever the cursor moves to another seam.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_update_dwell_seam(seam_idx: i32) {
+    let prev = EDGE_DWELL_SEAM_IDX.swap(seam_idx, Ordering::Relaxed);
+    if prev != seam_idx {
+        EDGE_DWELL_START.store(0, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_check_post_return_hysteresis(pt: (i32, i32), edge: Edge) -> bool {
+    check_post_return_hysteresis(pt, edge, now_millis())
 }
 // --- /SPEC-36 ---
 

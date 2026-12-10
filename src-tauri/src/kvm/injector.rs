@@ -772,17 +772,30 @@ pub fn release_all_macos() {
     }
 }
 
-/// Pointer scale factor of the monitor under the entry point, used by the macOS
-/// injector to normalize wire pixels to logical points. No-op on Windows, which
-/// consumes raw pixels.
-pub fn set_pointer_target_scale(scale_factor: f32) {
+/// Caches the bounds and scale of the monitor under `(x, y)` on the macOS
+/// injector, so absolute moves never enumerate displays. No-op on Windows,
+/// whose `SetCursorPos` is already in virtual-screen pixels.
+pub fn retarget_pointer_monitor(monitors: &[super::monitors::MonitorDisplay], x: i32, y: i32) {
     #[cfg(target_os = "macos")]
     {
-        super::injector_macos::set_target_scale_factor(scale_factor);
+        super::injector_macos::set_target_monitor(monitors, x, y);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = scale_factor;
+        let _ = (monitors, x, y);
+    }
+}
+
+/// Converts a wire-pixel delta into logical points for the cached monitor.
+/// Identity on Windows, which consumes raw pixels.
+pub fn scale_wire_delta(dx: i32, dy: i32) -> (i32, i32) {
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::scale_wire_delta(dx, dy)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (dx, dy)
     }
 }
 

@@ -91,12 +91,23 @@ pub fn release_all() {
     imp::release_all();
 }
 
-pub fn set_target_scale_factor(scale_factor: f32) {
+pub fn set_target_monitor(monitors: &[super::monitors::MonitorDisplay], x: i32, y: i32) {
     #[cfg(target_os = "macos")]
-    imp::set_target_scale_factor(scale_factor);
+    imp::set_target_monitor(monitors, x, y);
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = scale_factor;
+        let _ = (monitors, x, y);
+    }
+}
+
+pub fn scale_wire_delta(dx: i32, dy: i32) -> (i32, i32) {
+    #[cfg(target_os = "macos")]
+    {
+        imp::scale_wire_delta(dx, dy)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (dx, dy)
     }
 }
 
@@ -129,7 +140,7 @@ mod imp {
     use super::super::macos_input_state::{
         self, ClickStateTracker, DeltaScaler, ModifierStateTracker,
     };
-    use super::super::monitors::{effective_scale_at, get_local_monitors};
+    use super::super::monitors::{effective_scale_at, MonitorDisplay};
     use super::INJECTED_TAG;
     use core_graphics::display::CGDisplay;
     use core_graphics::event::{
@@ -227,6 +238,20 @@ mod imp {
         }
     }
 
+    /// Button carried by a drag event; must match the one held down or macOS
+    /// drops the drag.
+    fn drag_button(buttons: u8) -> CGMouseButton {
+        if buttons & BUTTON_LEFT != 0 {
+            CGMouseButton::Left
+        } else if buttons & BUTTON_RIGHT != 0 {
+            CGMouseButton::Right
+        } else if buttons & BUTTON_MIDDLE != 0 {
+            CGMouseButton::Center
+        } else {
+            CGMouseButton::Left
+        }
+    }
+
     /// Posts a move/drag event at `pos`, carrying the delta the peer sent.
     fn post_move(pos: CGPoint, dx: i32, dy: i32, buttons: u8) {
         let kind = if buttons == 0 {
@@ -237,7 +262,7 @@ mod imp {
         let Some(source) = event_source() else {
             return;
         };
-        if let Ok(event) = CGEvent::new_mouse_event(source, kind, pos, CGMouseButton::Left) {
+        if let Ok(event) = CGEvent::new_mouse_event(source, kind, pos, drag_button(buttons)) {
             event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, dx as i64);
             event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, dy as i64);
             stamp(&event);
@@ -266,9 +291,13 @@ mod imp {
         }
     }
 
-    fn cached_bounds_for(x: f64, y: f64) -> ((f64, f64, f64, f64), f32) {
-        let monitors = get_local_monitors();
-        let scale = effective_scale_at(&monitors, x as i32, y as i32);
+    /// Bounds and scale of the monitor under `(x, y)`; `None` when the list is
+    /// empty (keep the previous cache).
+    fn monitor_bounds_at(
+        monitors: &[MonitorDisplay],
+        x: f64,
+        y: f64,
+    ) -> Option<((f64, f64, f64, f64), f32)> {
         let monitor = monitors
             .iter()
             .find(|m| {
@@ -277,14 +306,16 @@ mod imp {
                     && y >= m.y as f64
                     && y < (m.y + m.height) as f64
             })
-            .or_else(|| monitors.iter().find(|m| m.is_primary));
-        match monitor {
-            Some(m) => (
-                (m.x as f64, m.y as f64, m.width as f64, m.height as f64),
-                scale,
+            .or_else(|| monitors.iter().find(|m| m.is_primary))?;
+        Some((
+            (
+                monitor.x as f64,
+                monitor.y as f64,
+                monitor.width as f64,
+                monitor.height as f64,
             ),
-            None => ((0.0, 0.0, 1920.0, 1080.0), scale),
-        }
+            effective_scale_at(monitors, x as i32, y as i32),
+        ))
     }
 
     fn clamp_to_bounds(cursor: (f64, f64), bounds: (f64, f64, f64, f64)) -> (f64, f64) {
@@ -295,11 +326,20 @@ mod imp {
         )
     }
 
-    pub fn set_target_scale_factor(scale_factor: f32) {
-        if !scale_factor.is_finite() || scale_factor <= 0.0 {
+    pub fn set_target_monitor(monitors: &[MonitorDisplay], x: i32, y: i32) {
+        let Some((bounds, scale)) = monitor_bounds_at(monitors, x as f64, y as f64) else {
             return;
-        }
-        lock_state().scale_factor = scale_factor.clamp(0.5, 8.0);
+        };
+        let mut state = lock_state();
+        state.bounds = bounds;
+        state.scale_factor = scale;
+    }
+
+    pub fn scale_wire_delta(dx: i32, dy: i32) -> (i32, i32) {
+        let mut state = lock_state();
+        let sens = macos_input_state::pointer_sensitivity();
+        let scale = state.scale_factor;
+        state.scaler.wire_to_points(dx, dy, scale, sens)
     }
 
     pub fn reset_state() {
@@ -313,18 +353,15 @@ mod imp {
     }
 
     pub fn set_cursor_position(x: i32, y: i32) {
-        let (bounds, scale) = cached_bounds_for(x as f64, y as f64);
-        let pos = clamp_to_bounds((x as f64, y as f64), bounds);
-        {
+        let (pos, mask) = {
             let mut state = lock_state();
+            let pos = clamp_to_bounds((x as f64, y as f64), state.bounds);
             state.cursor = pos;
-            state.bounds = bounds;
-            state.scale_factor = scale;
             state.scaler.reset();
-        }
+            (pos, state.buttons_down)
+        };
         let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(pos.0, pos.1));
         let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
-        let mask = lock_state().buttons_down;
         post_move(CGPoint::new(pos.0, pos.1), 0, 0, mask);
     }
 

@@ -392,6 +392,20 @@ mod input_state_tests {
     }
 
     #[test]
+    fn receiver_batch_scaling_converts_wire_pixels_once() {
+        // One aggregated batch from a Retina Main PC: 2 wire px = 1 logical pt,
+        // and the result must not be divided again downstream.
+        let mut scaler = DeltaScaler::new();
+        assert_eq!(scaler.wire_to_points(1200, -800, 2.0, 1.0), (600, -400));
+        // A non-Retina batch passes through untouched.
+        scaler.reset();
+        assert_eq!(scaler.wire_to_points(1200, -800, 1.0, 1.0), (1200, -800));
+        // An unreported scale (None -> 1.0) never amplifies movement.
+        scaler.reset();
+        assert_eq!(scaler.wire_to_points(9, 9, 1.0, 1.0), (9, 9));
+    }
+
+    #[test]
     fn click_state_counts_double_and_triple_clicks() {
         let mut clicks = ClickStateTracker::new();
         assert_eq!(clicks.on_down(1, (10.0, 10.0), 1_000), 1);
