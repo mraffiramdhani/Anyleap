@@ -1663,15 +1663,154 @@ fn compute_linked_drag_return(
 }
 // --- end SPEC-25a ---
 
+// --- SPEC-36 ---
+/// Pure fallback chain for the local computer name: trim, drop a trailing
+/// `.local` (case-insensitive), reject empty values, then fall back to
+/// `AnyLeap-PC`.
+pub fn pick_computer_name(primary: Option<String>, fallback: Option<String>) -> String {
+    fn clean(value: Option<String>) -> Option<String> {
+        let trimmed = value?.trim().to_string();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let truncated = if trimmed.to_ascii_lowercase().ends_with(".local") {
+            trimmed[..trimmed.len() - ".local".len()].trim().to_string()
+        } else {
+            trimmed
+        };
+        (!truncated.is_empty()).then_some(truncated)
+    }
+    clean(primary)
+        .or_else(|| clean(fallback))
+        .unwrap_or_else(|| "AnyLeap-PC".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn posix_hostname() -> Option<String> {
+    let mut buf = [0 as libc::c_char; 256];
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr(), buf.len()) };
+    if rc != 0 {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) };
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// macOS user-friendly computer name (`SCDynamicStoreCopyComputerName`).
+/// GUI `.app` launches from Finder/Launchpad have no `HOSTNAME` in their
+/// environment, so the shell variable cannot be the primary source (SPEC-36 §3.3).
+#[cfg(target_os = "macos")]
+fn macos_computer_name() -> Option<String> {
+    use std::ffi::c_void;
+    use std::os::raw::c_char;
+
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    extern "C" {
+        fn SCDynamicStoreCopyComputerName(
+            store: *const c_void,
+            name_encoding: *mut u32,
+        ) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFStringGetCString(
+            string: *const c_void,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> bool;
+        fn CFRelease(cf: *const c_void);
+    }
+    // kCFStringEncodingUTF8
+    const UTF8: u32 = 0x0800_0100;
+
+    unsafe {
+        let name = SCDynamicStoreCopyComputerName(std::ptr::null(), std::ptr::null_mut());
+        if name.is_null() {
+            return None;
+        }
+        let mut buf = [0 as c_char; 256];
+        let ok = CFStringGetCString(name, buf.as_mut_ptr(), buf.len() as isize, UTF8);
+        CFRelease(name);
+        if !ok {
+            return None;
+        }
+        Some(
+            std::ffi::CStr::from_ptr(buf.as_ptr())
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+}
+
+/// Local computer name for the pairing banner and discovery advertisement.
+fn local_computer_name() -> String {
+    #[cfg(windows)]
+    {
+        pick_computer_name(
+            std::env::var("COMPUTERNAME").ok(),
+            std::env::var("HOSTNAME").ok(),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        pick_computer_name(macos_computer_name(), posix_hostname())
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        pick_computer_name(std::env::var("HOSTNAME").ok(), None)
+    }
+}
+// --- /SPEC-36 ---
+
+// --- SPEC-36 ---
+#[cfg(test)]
+mod spec36_hostname_tests {
+
+    use super::*;
+
+    #[test]
+    fn pick_computer_name_prefers_trimmed_primary_and_strips_local_suffix() {
+        assert_eq!(
+            pick_computer_name(Some("MacBook-Pro.local".into()), Some("fallback".into())),
+            "MacBook-Pro"
+        );
+        assert_eq!(
+            pick_computer_name(Some("  MacBook Pro  ".into()), None),
+            "MacBook Pro"
+        );
+        assert_eq!(
+            pick_computer_name(Some("DESKTOP-ABC.LOCAL".into()), None),
+            "DESKTOP-ABC"
+        );
+        assert_eq!(
+            pick_computer_name(None, Some("mac-mini.local".into())),
+            "mac-mini"
+        );
+    }
+
+    #[test]
+    fn pick_computer_name_rejects_blank_values_and_falls_back() {
+        assert_eq!(pick_computer_name(None, None), "AnyLeap-PC");
+        assert_eq!(pick_computer_name(Some("   ".into()), None), "AnyLeap-PC");
+        assert_eq!(
+            pick_computer_name(Some(".local".into()), Some("host".into())),
+            "host"
+        );
+        assert_eq!(
+            pick_computer_name(Some("".into()), Some("".into())),
+            "AnyLeap-PC"
+        );
+    }
+}
+
 fn get_local_machine_info(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(String, String, i32, i32, Vec<MonitorDisplay>), String> {
     let (identity, _) = get_security(app, state)?;
     let id = identity.computer_id();
-    let name = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "AnyLeap-PC".to_string());
+    let name = local_computer_name();
     let monitors = get_local_monitors();
     let union = union_rect(&monitors);
     let primary = monitors

@@ -74,6 +74,60 @@ jobs:
       - name: Rust tests (workspace)
         run: cargo test --workspace --locked
 
+  macos-check:
+    name: macOS Checks (Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Rust first: fetch-binaries.js derives the target triple from rustc.
+      - name: Setup Rust (stable, Apple Silicon)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      # postinstall runs scripts/fetch-binaries.js, staging the
+      # darwin-aarch64 sidecars — no duplicate fetch step.
+      - name: Install deps (runs fetch-binaries via postinstall)
+        run: npm ci
+
+      - name: Ensure bundled binaries present
+        run: npm run fetch-binaries
+
+      - name: Check Tauri Rust/NPM version alignment
+        run: npm run check:tauri-versions
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: TypeScript / Vite build
+        run: npm run build
+
+      - name: Rust format check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Rust clippy (workspace all targets)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rust check (workspace all targets)
+        run: cargo check --workspace --all-targets --locked
+
+      - name: Rust tests (workspace)
+        run: cargo test --workspace --locked
+
   linux-check:
     name: Linux Check (informational)
     runs-on: ubuntu-latest

@@ -30,21 +30,17 @@
   "bundle": {
     "createUpdaterArtifacts": true,
     "active": true,
-    "targets": ["nsis", "app", "dmg", "deb", "appimage"],
-    "windows": {
-      "nsis": {
-        "installerHooks": "nsis/hooks.nsh"
-      }
+    "targets": ["app", "dmg", "deb", "appimage"],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": null
     },
     "externalBin": [
       "binaries/adb",
       "binaries/scrcpy"
     ],
     "resources": {
-      "binaries/scrcpy-server": "scrcpy-res/scrcpy-server",
-      "binaries/dll/*.dll": "",
-      "binaries/vcam/*.dll": "vcam",
-      "binaries/*.png": ""
+      "binaries/scrcpy-server": "scrcpy-res/scrcpy-server"
     },
     "icon": [
       "icons/32x32.png",

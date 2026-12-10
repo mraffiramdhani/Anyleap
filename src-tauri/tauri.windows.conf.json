@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
+    "resources": {
+      "binaries/dll/*.dll": "",
+      "binaries/vcam/*.dll": "vcam",
+      "binaries/*.png": ""
+    }
+  }
+}
