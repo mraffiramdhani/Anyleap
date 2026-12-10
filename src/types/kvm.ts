@@ -18,7 +18,26 @@ export interface MonitorDisplay {
   width: number;
   height: number;
   is_primary: boolean;
+  /** Backing pixels per logical point (Retina `2.0`); absent means 1x (SPEC-36). */
+  scale_factor?: number;
 }
+
+// --- SPEC-36 ---
+type PermissionStatus = "granted" | "denied" | "not_applicable";
+
+export type LocalPlatform = "windows" | "macos" | "linux";
+
+/** `kvm_get_platform_permissions` payload (macOS TCC pre-flight). */
+export interface PlatformPermissions {
+  platform: LocalPlatform;
+  accessibility: PermissionStatus;
+  inputMonitoring: PermissionStatus;
+  screenAudioRecording: PermissionStatus;
+}
+
+/** macOS-owned cross-OS modifier mapping policy. */
+export type CrossOsModifierMap = "os_native" | "physical";
+// --- /SPEC-36 ---
 
 export interface Seam {
   main_monitor_id: string;
@@ -100,6 +119,11 @@ export interface KvmStatus {
   seams?: Seam[];
   /** Saved Linked PC origin in Main PC virtual-desktop coords if surfaced. */
   remote_origin?: Point | null;
+  // --- SPEC-36 ---
+  local_platform?: LocalPlatform;
+  peer_platform?: LocalPlatform | null;
+  peer_capabilities?: string[];
+  // --- /SPEC-36 ---
 }
 
 export interface DiscoveredPeer {
@@ -148,6 +172,10 @@ export interface KvmSettingsConfig {
   continuityLockTogether: boolean;
   continuitySleepTogether: boolean;
   continuityOpenOnLinkedMenu: boolean;
+  // --- SPEC-36 (macOS only, hidden on Windows) ---
+  crossOsModifierMap: CrossOsModifierMap;
+  macPointerSensitivity: number;
+  // --- /SPEC-36 ---
 }
 
 export type TransferKind = "drag" | "clip" | "open" | "file";

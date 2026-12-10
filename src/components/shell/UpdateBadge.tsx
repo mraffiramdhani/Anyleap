@@ -1,5 +1,6 @@
 import { Sparkles, ArrowDownCircle } from "lucide-react";
 import { useAppUpdateStore } from "@/stores/appUpdateStore";
+import { useKvmStore } from "@/stores/kvmStore";
 
 export function UpdateBadge() {
   const hasUpdate = useAppUpdateStore((s) => s.hasUpdate);
@@ -8,8 +9,10 @@ export function UpdateBadge() {
   const phase = useAppUpdateStore((s) => s.phase);
   const progress = useAppUpdateStore((s) => s.progress);
   const openModal = useAppUpdateStore((s) => s.openModal);
+  // SPEC-36 P1.6: no macOS update feed exists before Phase 4.
+  const isMac = useKvmStore((s) => s.platformPermissions.platform === "macos");
 
-  if (!hasUpdate || dismissed) return null;
+  if (isMac || !hasUpdate || dismissed) return null;
 
   return (
     <button

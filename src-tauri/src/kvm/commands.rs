@@ -1997,6 +1997,10 @@ fn stop_server_in_state(kvm: &mut KvmState) {
     // --- SPEC-25b ---
     super::audio::on_linked_server_stopped();
     // --- /SPEC-25b ---
+    // --- SPEC-36 ---
+    super::capabilities::clear_negotiated_peer();
+    injector::reset_macos_injection_state();
+    // --- /SPEC-36 ---
     RECEIVER_ENTERED.store(false, std::sync::atomic::Ordering::Relaxed);
     kvm.connected_peers.clear();
     let client_peer_id = kvm.client.as_ref().map(|c| c.peer_id.clone());
@@ -2030,6 +2034,9 @@ fn disconnect_client_in_state(kvm: &mut KvmState) {
     // --- SPEC-25b ---
     super::audio::on_main_disconnected();
     // --- /SPEC-25b ---
+    // --- SPEC-36 ---
+    super::capabilities::clear_negotiated_peer();
+    // --- /SPEC-36 ---
     if let Some(id) = removed_id {
         kvm.topology.computers.retain(|c| c.is_local || c.id != id);
         kvm.topology
@@ -2517,6 +2524,10 @@ async fn start_server_inner(
                     );
                     let union = union_rect(&fresh_monitors);
                     let (norm_x, norm_y) = normalize_in_union(pos, &union);
+                    // --- SPEC-36 ---
+                    let entry_scale =
+                        super::monitors::effective_scale_at(&fresh_monitors, pos.0, pos.1);
+                    // --- /SPEC-36 ---
 
                     if debug_log::is_enabled() {
                         debug_log::record_event(debug_log::DebugEvent::ReceiverEnter {
@@ -2549,6 +2560,10 @@ async fn start_server_inner(
                     // Keep the receiver's current keyboard focus: the entry point is the
                     // screen edge (desktop/taskbar), so focusing the window under it would
                     // send typed keys to the desktop until the user clicks something.
+                    // --- SPEC-36 ---
+                    injector::reset_macos_injection_state();
+                    injector::set_pointer_target_scale(entry_scale);
+                    // --- /SPEC-36 ---
                     injector::set_cursor_position(pos.0, pos.1);
                     // --- SPEC-25c ---
                     injector::ensure_cursor_visible_with_nudge("receiver_cursor_enter");

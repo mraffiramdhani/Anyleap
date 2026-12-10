@@ -338,11 +338,11 @@ fn unpack_pos(raw: u64) -> (i32, i32) {
     ((raw >> 32) as u32 as i32, (raw & 0xFFFF_FFFF) as u32 as i32)
 }
 
-fn load_trap_state() -> TrapState {
+pub(crate) fn load_trap_state() -> TrapState {
     TrapState::decode(TRAP_STATE_WORD.load(Ordering::Acquire))
 }
 
-fn apply_trap_event(ev: TrapEvent) -> (TrapState, TrapEffect) {
+pub(crate) fn apply_trap_event(ev: TrapEvent) -> (TrapState, TrapEffect) {
     // `fetch_update` is deprecated (renamed `try_update`) on newer stable; keep it until the MSRV has `try_update`.
     #[allow(deprecated)]
     match TRAP_STATE_WORD.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |raw| {
@@ -434,7 +434,7 @@ static LAST_MOUSE_HOOK_US: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 static LAST_KBD_HOOK_US: AtomicU64 = AtomicU64::new(0);
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -601,13 +601,13 @@ fn button_from_mouse_up_msg(msg: u32) -> Option<u8> {
 }
 // --- end SPEC-25a ---
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, target_os = "macos"))]
 fn compute_trap_center(mx: i32, my: i32, mw: i32, mh: i32) -> (i32, i32) {
     (mx + mw / 2, my + mh / 2)
 }
 
 #[cfg(any(windows, test))]
-fn trapped_mouse_delta(
+pub(crate) fn trapped_mouse_delta(
     cursor_centered: bool,
     pt: (i32, i32),
     center: (i32, i32),
@@ -722,7 +722,7 @@ fn check_post_return_hysteresis(cursor_pos: (i32, i32), candidate_edge: Edge, no
     }
 }
 
-fn compute_return_position(
+pub(crate) fn compute_return_position(
     edge: &str,
     relative_y: f32,
     target_monitor: Option<&str>,
@@ -911,6 +911,13 @@ impl HookController {
             let _ = tracker.release_all();
         }
         notify_hook_thread_restore();
+        // --- SPEC-36 ---
+        #[cfg(target_os = "macos")]
+        {
+            super::injector::release_all_macos();
+            super::hooks_macos::restore_cursor_association();
+        }
+        // --- /SPEC-36 ---
         super::dragdrop::cancel_active_target_drag_with_reason("emergency_release");
 
         try_send_packet(KvmPacket::EmergencyRelease);
@@ -1212,6 +1219,11 @@ impl HookController {
             LAST_KBD_HOOK_US.store(0, Ordering::Relaxed);
         }
 
+        // --- SPEC-36 ---
+        #[cfg(target_os = "macos")]
+        super::hooks_macos::start();
+        // --- /SPEC-36 ---
+
         #[cfg(windows)]
         std::thread::spawn(move || unsafe {
             struct ReturnVerifyPending {
@@ -1378,6 +1390,10 @@ impl HookController {
                 let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
             }
         }
+        // --- SPEC-36 ---
+        #[cfg(target_os = "macos")]
+        super::hooks_macos::stop();
+        // --- /SPEC-36 ---
     }
 }
 
@@ -1828,7 +1844,7 @@ unsafe fn handle_mouse_event(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> O
     None
 }
 
-fn check_dwell_resistance(resistance_ms: u64) -> bool {
+pub(crate) fn check_dwell_resistance(resistance_ms: u64) -> bool {
     if resistance_ms == 0 {
         return true;
     }
@@ -1847,11 +1863,12 @@ fn check_dwell_resistance(resistance_ms: u64) -> bool {
     }
 }
 
-/// Callback-safe leap transition: updates atomics and posts `WM_KVM_ENGAGE` to
-/// the hook thread so Win32 cursor/SendInput work runs outside hook callbacks.
-#[cfg(windows)]
+/// Callback-safe leap transition: updates atomics and hands the actual engage to
+/// the platform hook thread. Returns the new trap generation, or `None` when the
+/// transition was rejected (already trapping or returning).
+#[cfg(any(windows, test, target_os = "macos"))]
 #[allow(clippy::too_many_arguments)]
-fn request_engage_leap(
+fn arm_engage_leap_state(
     mx: i32,
     my: i32,
     mw: i32,
@@ -1860,10 +1877,10 @@ fn request_engage_leap(
     entry_edge: Edge,
     relative_y: f32,
     seam_target: Option<(String, i32)>,
-) -> bool {
+) -> Option<u32> {
     let (_, effect) = apply_trap_event(TrapEvent::RequestEngage);
     let TrapEffect::Accepted { new_gen, .. } = effect else {
-        return false;
+        return None;
     };
 
     TRAP_MON_X.store(mx, Ordering::Relaxed);
@@ -1904,6 +1921,34 @@ fn request_engage_leap(
         });
     }
 
+    Some(new_gen)
+}
+
+/// Callback-safe leap transition for the Win32 hook thread.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn request_engage_leap(
+    mx: i32,
+    my: i32,
+    mw: i32,
+    mh: i32,
+    leap_side: Edge,
+    entry_edge: Edge,
+    relative_y: f32,
+    seam_target: Option<(String, i32)>,
+) -> bool {
+    let Some(new_gen) = arm_engage_leap_state(
+        mx,
+        my,
+        mw,
+        mh,
+        leap_side,
+        entry_edge,
+        relative_y,
+        seam_target,
+    ) else {
+        return false;
+    };
     if !post_hook_thread_message_with_param(WM_KVM_ENGAGE, new_gen as usize) {
         let _ = apply_trap_event(TrapEvent::AbortEngage {
             expected_gen: new_gen,
@@ -1912,6 +1957,156 @@ fn request_engage_leap(
     }
     true
 }
+
+// --- SPEC-36 ---
+/// Concurrently requested leap for the macOS tap thread (0 = none).
+#[cfg(target_os = "macos")]
+static MACOS_PENDING_ENGAGE_GEN: AtomicU32 = AtomicU32::new(0);
+
+/// macOS arm: records the leap and lets the tap thread complete it outside the
+/// CGEventTap callback (which must stay non-blocking).
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_request_engage_leap(
+    mx: i32,
+    my: i32,
+    mw: i32,
+    mh: i32,
+    leap_side: Edge,
+    entry_edge: Edge,
+    relative_y: f32,
+    seam_target: Option<(String, i32)>,
+) -> bool {
+    let Some(new_gen) = arm_engage_leap_state(
+        mx,
+        my,
+        mw,
+        mh,
+        leap_side,
+        entry_edge,
+        relative_y,
+        seam_target,
+    ) else {
+        return false;
+    };
+    MACOS_PENDING_ENGAGE_GEN.store(new_gen, Ordering::Release);
+    true
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_take_pending_engage() -> Option<u32> {
+    match MACOS_PENDING_ENGAGE_GEN.swap(0, Ordering::AcqRel) {
+        0 => None,
+        gen => Some(gen),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_abort_pending_engage(new_gen: u32) {
+    let _ = apply_trap_event(TrapEvent::AbortEngage {
+        expected_gen: new_gen,
+    });
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_trap_center() -> (i32, i32) {
+    (
+        CLAMP_CENTER_X.load(Ordering::Relaxed),
+        CLAMP_CENTER_Y.load(Ordering::Relaxed),
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_send_packet(pkt: KvmPacket) {
+    try_send_packet(pkt);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_send_delta(dx: i32, dy: i32) {
+    if let Ok(guard) = mouse_delta_sender().try_lock() {
+        if let Some(ref tx) = *guard {
+            let _ = tx.try_send((dx, dy));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_has_active_link() -> bool {
+    HOOK_ACTIVE.load(Ordering::Acquire) && HAS_ACTIVE_LINK.load(Ordering::Acquire)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_resistance_ms() -> u64 {
+    RESISTANCE_MS.load(Ordering::Relaxed)
+}
+
+/// Everything the macOS tap needs from the controller layout, snapshotted so the
+/// callback never locks while the UI thread updates topology.
+#[cfg(target_os = "macos")]
+pub(crate) struct MacControllerLayout {
+    pub main_monitors: Vec<MonitorDisplay>,
+    pub linked_monitors: Vec<MonitorDisplay>,
+    pub remote_origin: Option<Point>,
+    pub seams: Vec<Seam>,
+    pub link_from_edge: Edge,
+    pub link_to_edge: Edge,
+    pub local_union: ScreenRect,
+    pub peer_union: ScreenRect,
+    pub link_offset: (i32, i32),
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_layout_snapshot() -> MacControllerLayout {
+    let (main_monitors, linked_monitors, remote_origin, seams) = match controller_layout().lock() {
+        Ok(layout) => (
+            layout.main_monitors.clone(),
+            layout.linked_monitors.clone(),
+            layout.remote_origin,
+            layout.seams.clone(),
+        ),
+        Err(_) => (Vec::new(), Vec::new(), None, Vec::new()),
+    };
+    MacControllerLayout {
+        main_monitors,
+        linked_monitors,
+        remote_origin,
+        seams,
+        link_from_edge: Edge::from_u8(LINK_FROM_EDGE.load(Ordering::Relaxed)),
+        link_to_edge: Edge::from_u8(LINK_TO_EDGE.load(Ordering::Relaxed)),
+        local_union: ScreenRect {
+            x: LOCAL_UNION_X.load(Ordering::Relaxed),
+            y: LOCAL_UNION_Y.load(Ordering::Relaxed),
+            width: LOCAL_UNION_W.load(Ordering::Relaxed),
+            height: LOCAL_UNION_H.load(Ordering::Relaxed),
+        },
+        peer_union: ScreenRect {
+            x: 0,
+            y: 0,
+            width: PEER_UNION_W.load(Ordering::Relaxed),
+            height: PEER_UNION_H.load(Ordering::Relaxed),
+        },
+        link_offset: (
+            LINK_OFFSET_X.load(Ordering::Relaxed),
+            LINK_OFFSET_Y.load(Ordering::Relaxed),
+        ),
+    }
+}
+
+/// Force-releases trap state from the macOS tap thread / stop path.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_force_release_trap() {
+    apply_trap_event(TrapEvent::ForceRelease);
+    EDGE_DWELL_START.store(0, Ordering::Relaxed);
+    EDGE_DWELL_SEAM_IDX.store(-1, Ordering::Relaxed);
+    MOUSE_BUTTONS_DOWN.store(0, Ordering::Relaxed);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_release_all_tracked_inputs() {
+    if let Ok(mut tracker) = controller_tracker().try_lock() {
+        let _ = tracker.release_all();
+    }
+}
+// --- /SPEC-36 ---
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HandoffMethod {

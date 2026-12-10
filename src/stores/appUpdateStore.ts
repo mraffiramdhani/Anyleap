@@ -7,6 +7,24 @@ import {
   getCurrentAppVersion,
   type ReleaseItem,
 } from "../services/updateChecker";
+import { useKvmStore, defaultPlatformPermissions } from "./kvmStore";
+import type { LocalPlatform } from "@/types/kvm";
+
+/**
+ * SPEC-36 P1.6: the macOS release feed (`darwin-aarch64` in `latest.json`) only
+ * exists after Phase 4, so update checks are gated off on macOS instead of
+ * failing with an error toast on every launch. Windows/Linux are unaffected.
+ */
+export function isUpdateSupportedOnPlatform(platform: LocalPlatform): boolean {
+  return platform !== "macos";
+}
+
+function updatesSupportedHere(): boolean {
+  const platform =
+    useKvmStore.getState().platformPermissions?.platform ??
+    defaultPlatformPermissions.platform;
+  return isUpdateSupportedOnPlatform(platform);
+}
 
 export type InstallPhase = "idle" | "checking" | "downloading" | "ready" | "error";
 
@@ -50,6 +68,10 @@ export const useAppUpdateStore = create<AppUpdateState>((set, get) => ({
   isModalOpen: false,
 
   checkForUpdates: async (manual = false) => {
+    if (!updatesSupportedHere()) {
+      set({ phase: "idle", error: null, hasUpdate: false });
+      return;
+    }
     set({ phase: "checking", error: null });
     try {
       const currentVer = await getCurrentAppVersion();
@@ -83,6 +105,13 @@ export const useAppUpdateStore = create<AppUpdateState>((set, get) => ({
   },
 
   installUpdate: async () => {
+    if (!updatesSupportedHere()) {
+      set({
+        phase: "error",
+        error: "In-app updates are not available on macOS yet.",
+      });
+      return;
+    }
     const { phase } = get();
     if (phase === "downloading" || phase === "ready") return;
 

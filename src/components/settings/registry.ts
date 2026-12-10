@@ -115,6 +115,8 @@ export const REGISTRY: SettingEntry[] = [
   e("K-04", "mousekb", "Badge position", undefined, ["corner", "top", "bottom", "left", "right"]),
   e("K-05", "mousekb", "Show cursor position in the layout map", "Marks the live cursor on the Computers layout.", ["dot", "canvas", "topology"]),
   e("K-11", "mousekb", "Emergency unhook shortcut", "Immediately releases the cursor lock and returns the pointer to this PC.", ["escape", "scroll lock", "pause"]),
+  e("K-13", "mousekb", "Modifier mapping to Windows PCs", "How Command, Control, and Option map when linked to a Windows PC. Same-OS links are never remapped.", ["macos", "command", "control", "option", "alt", "ctrl", "keyboard"]),
+  e("K-14", "mousekb", "Pointer speed to other PCs", "Multiplies the pointer speed when this Mac drives another PC (0.5x-2.0x). Retina scaling is applied automatically.", ["macos", "sensitivity", "speed", "retina", "pointer"]),
 
   // Clipboard & files
   e("K-06", "clipboard", "Share copied text", "Text copied on one PC can be pasted on the other.", ["clipboard", "sync"]),

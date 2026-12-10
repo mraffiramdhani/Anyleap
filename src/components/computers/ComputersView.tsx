@@ -22,6 +22,7 @@ import { useKvmStore } from "@/stores/kvmStore";
 import { kvmSetSyncSettings } from "@/services/kvmService";
 import { TopologyCanvas } from "./TopologyCanvas";
 import { PairingPinModal } from "./PairingPinModal";
+import { MacPermissionBanner } from "./MacPermissionBanner";
 import { getComputerRole, getVisibleSections } from "./topologyLayout";
 
 export function ComputersView() {
@@ -53,6 +54,8 @@ export function ComputersView() {
   );
   const updateSettings = useKvmStore((s) => s.updateSettings);
   const audioState = useKvmStore((s) => s.audioState);
+  // SPEC-36: macOS hides Windows-only continuity controls until their phase lands.
+  const isMac = useKvmStore((s) => s.platformPermissions.platform === "macos");
 
   const [manualIp, setManualIp] = useState("");
 
@@ -133,6 +136,8 @@ export function ComputersView() {
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-y-auto bg-ink-950 p-6 text-text space-y-6 select-none">
       {/* Top Header */}
+      <MacPermissionBanner />
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-700 pb-4">
         <div>
           <h1 className="text-sm font-semibold text-text-strong flex items-center gap-2">
@@ -220,7 +225,9 @@ export function ComputersView() {
                   {" "}
                   Emergency escape:{" "}
                   <kbd className="rounded bg-ink-800 px-1.5 py-0.5 font-mono text-text-strong border border-ink-700">
-                    Scroll Lock, Pause, or Ctrl+Alt+Esc
+                    {isMac
+                      ? "Control + Option + Esc (or Scroll Lock / Pause)"
+                      : "Scroll Lock, Pause, or Ctrl+Alt+Esc"}
                   </kbd>
                   .
                 </>
@@ -276,7 +283,7 @@ export function ComputersView() {
       )}
 
       {/* Compact Continuity Audio Bridge Control (Main PC interactive, Linked PC read-only) */}
-      {role === "main" && (
+      {role === "main" && !isMac && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-ink-700 bg-ink-900 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <Volume2 className="h-4 w-4 shrink-0 text-gold-400" />

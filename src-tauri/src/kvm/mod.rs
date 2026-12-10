@@ -33,3 +33,6 @@ pub mod cursor_scheme;
 pub mod dragdrop;
 pub mod staging;
 // --- end SPEC-25a ---
+// --- SPEC-36 ---
+pub mod hooks_macos;
+// --- /SPEC-36 ---

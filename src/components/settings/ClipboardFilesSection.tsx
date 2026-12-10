@@ -24,6 +24,9 @@ import type { ShowFn } from "./SettingsShell";
 export function ClipboardFilesSection({ show }: { show: ShowFn }) {
   const kvm = useKvmStore((s) => s.settings);
   const update = useKvmStore((s) => s.updateSettings);
+  // SPEC-36 Phase 1: cross-OS clipboard arrives in Phase 2, so macOS hides the
+  // Windows-only clipboard/pointer controls instead of offering dead toggles.
+  const isMac = useKvmStore((s) => s.platformPermissions.platform === "macos");
 
   const transferFolders = useAppStore((s) => s.transferFolders);
   const defaultTransferFolders = useAppStore((s) => s.defaultTransferFolders);
@@ -81,15 +84,16 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
     persistFolders({ ...transferFolders, phoneUploadDir: path });
   };
 
-  const showTop =
-    show("K-06") || show("K-07") || show("T-01") || show("T-02") || show("T-03");
+  const showCrossOsTop =
+    !isMac &&
+    (show("K-06") || show("K-07") || show("T-01") || show("T-02") || show("T-03"));
   const showFolders = show("F-01") || show("F-02") || show("F-03");
 
   return (
     <Panel className="space-y-3">
-      {showTop && (
+      {showCrossOsTop && (
         <div className="space-y-1">
-          {show("K-06") && (
+          {show("K-06") && !isMac && (
             <SwitchRow
               label={entry("K-06").label}
               hint={entry("K-06").helper}
@@ -97,7 +101,7 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
               onChange={(v) => update({ syncClipboardText: v })}
             />
           )}
-          {show("K-07") && (
+          {show("K-07") && !isMac && (
             <SwitchRow
               label={entry("K-07").label}
               hint={entry("K-07").helper}
@@ -105,7 +109,7 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
               onChange={(v) => update({ syncClipboardImage: v })}
             />
           )}
-          {show("T-01") && (
+          {show("T-01") && !isMac && (
             <SwitchRow
               label={entry("T-01").label}
               hint={entry("T-01").helper}
@@ -113,7 +117,7 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
               onChange={(v) => update({ continuityDragDropExperimental: v })}
             />
           )}
-          {show("T-02") && (
+          {show("T-02") && !isMac && (
             <SwitchRow
               label={entry("T-02").label}
               hint={entry("T-02").helper}
@@ -121,7 +125,7 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
               onChange={(v) => update({ continuityFileClipboard: v })}
             />
           )}
-          {show("T-03") && (
+          {show("T-03") && !isMac && (
             <SwitchRow
               label={entry("T-03").label}
               checked={kvm.continuityPointerScheme}
@@ -132,7 +136,7 @@ export function ClipboardFilesSection({ show }: { show: ShowFn }) {
       )}
 
       {showFolders && (
-        <div className={showTop ? "space-y-3 border-t border-ink-700 pt-3" : "space-y-3"}>
+        <div className={showCrossOsTop ? "space-y-3 border-t border-ink-700 pt-3" : "space-y-3"}>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
             Transfer folders
           </h3>

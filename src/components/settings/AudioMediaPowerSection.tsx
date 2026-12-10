@@ -10,8 +10,13 @@ export function AudioMediaPowerSection({ show }: { show: ShowFn }) {
   const kvm = useKvmStore((s) => s.settings);
   const update = useKvmStore((s) => s.updateSettings);
   const audioState = useKvmStore((s) => s.audioState);
+  // SPEC-36 Phase 1: audio bridge, media keys, and session sync are Windows-only
+  // until Phases 2-3, so macOS renders nothing here.
+  const isMac = useKvmStore((s) => s.platformPermissions.platform === "macos");
   const volId = useId();
   const unsupported = audioState.linkedMute === "unsupported";
+
+  if (isMac) return null;
 
   return (
     <Panel>

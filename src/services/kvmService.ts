@@ -6,6 +6,7 @@ import type {
   KvmContinuityNoticePayload,
   KvmStatus,
   KvmTransferProgressPayload,
+  PlatformPermissions,
   TopologyConfig,
   TrustedPeerInfo,
 } from "@/types/kvm";
@@ -101,6 +102,22 @@ export async function openAppDataFolder(): Promise<void> {
 export async function kvmDebugNote(text: string): Promise<void> {
   return await invoke<void>("kvm_debug_note", { text });
 }
+
+// --- SPEC-36: macOS platform permissions & cross-OS input settings ---
+export async function kvmGetPlatformPermissions(): Promise<PlatformPermissions> {
+  return await invoke<PlatformPermissions>("kvm_get_platform_permissions");
+}
+
+export async function kvmSetMacosInputSettings(
+  crossOsModifierMap: string,
+  pointerSensitivity: number
+): Promise<void> {
+  return await invoke<void>("kvm_set_macos_input_settings", {
+    crossOsModifierMap,
+    pointerSensitivity,
+  });
+}
+// --- /SPEC-36 ---
 
 // --- SPEC-25a: Files & Pointer ---
 export async function kvmSetFilesSettings(

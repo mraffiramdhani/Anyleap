@@ -12,6 +12,7 @@ import type {
   KvmTransferProgressPayload,
   LinkedMuteState,
   MonitorDisplay,
+  PlatformPermissions,
   ScreenRect,
   TopologyConfig,
   TopologyLink,
@@ -36,6 +37,8 @@ import {
   kvmSetAudioSettings,
   kvmGetAudioState,
   kvmSetSessionSettings,
+  kvmGetPlatformPermissions,
+  kvmSetMacosInputSettings,
   listenKvmTransferProgress,
   listenKvmAudioState,
   listenKvmContinuityNotice,
@@ -77,8 +80,11 @@ export interface KvmState {
   continuityTransfers: KvmTransferProgressPayload[];
   continuityNotice: ContinuityNotice | null;
   audioState: KvmAudioStatePayload;
+  /** macOS TCC permission pre-flight; Windows/Linux report not_applicable. */
+  platformPermissions: PlatformPermissions;
 
   init: () => Promise<void>;
+  refreshPlatformPermissions: () => Promise<void>;
   refreshStatus: () => Promise<void>;
   dismissMonitorChangeNotice: () => void;
   dismissContinuityNotice: () => void;
@@ -148,6 +154,15 @@ const defaultSettings: KvmSettingsConfig = {
   continuityLockTogether: true,
   continuitySleepTogether: false,
   continuityOpenOnLinkedMenu: true,
+  crossOsModifierMap: "os_native",
+  macPointerSensitivity: 1.0,
+};
+
+export const defaultPlatformPermissions: PlatformPermissions = {
+  platform: "windows",
+  accessibility: "not_applicable",
+  inputMonitoring: "not_applicable",
+  screenAudioRecording: "not_applicable",
 };
 
 export function reduceTransferProgress(
@@ -483,6 +498,7 @@ export const useKvmStore = create<KvmState>((set, get) => ({
   continuityTransfers: [],
   continuityNotice: null,
   audioState: { streaming: false, level: 0, linkedMute: "unknown" },
+  platformPermissions: defaultPlatformPermissions,
 
   dismissMonitorChangeNotice: () => set({ monitorChangeNotice: null }),
   dismissContinuityNotice: () => set({ continuityNotice: null }),
@@ -511,9 +527,32 @@ export const useKvmStore = create<KvmState>((set, get) => ({
       s.continuitySleepTogether,
       s.continuityOpenOnLinkedMenu
     ).catch(() => {});
+    if (get().platformPermissions.platform === "macos") {
+      void kvmSetMacosInputSettings(
+        s.crossOsModifierMap,
+        s.macPointerSensitivity
+      ).catch(() => {});
+    }
+  },
+
+  refreshPlatformPermissions: async () => {
+    try {
+      const permissions = await kvmGetPlatformPermissions();
+      if (permissions.platform === "macos") {
+        const settings = get().settings;
+        void kvmSetMacosInputSettings(
+          settings.crossOsModifierMap,
+          settings.macPointerSensitivity
+        ).catch(() => {});
+      }
+      set({ platformPermissions: permissions });
+    } catch {
+      // Permission probing is best-effort; never block KVM startup.
+    }
   },
 
   init: async () => {
+    void get().refreshPlatformPermissions();
     try {
       const [status, trustedPeers] = await Promise.all([
         kvmGetStatus(),
@@ -1136,6 +1175,18 @@ export const useKvmStore = create<KvmState>((set, get) => ({
     }
 
     if (
+      partial.crossOsModifierMap !== undefined ||
+      partial.macPointerSensitivity !== undefined
+    ) {
+      if (get().platformPermissions.platform === "macos") {
+        void kvmSetMacosInputSettings(
+          next.crossOsModifierMap,
+          next.macPointerSensitivity
+        ).catch(() => {});
+      }
+    }
+
+    if (
       partial.continuityLockTogether !== undefined ||
       partial.continuitySleepTogether !== undefined ||
       partial.continuityOpenOnLinkedMenu !== undefined
@@ -1196,5 +1247,6 @@ export const useKvmStore = create<KvmState>((set, get) => ({
       continuityTransfers: [],
       continuityNotice: null,
       audioState: { streaming: false, level: 0, linkedMute: "unknown" },
+      platformPermissions: defaultPlatformPermissions,
     }),
 }));

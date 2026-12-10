@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { useAppUpdateStore } from "@/stores/appUpdateStore";
+import { useKvmStore } from "@/stores/kvmStore";
 import { usePhoneHubStore } from "@/stores/phoneHubStore";
 import { saveAppPrefs, saveNotificationStorage, type AppPrefs } from "@/lib/persist";
 import {
@@ -229,6 +230,10 @@ export function GeneralSection({ show }: { show: ShowFn }) {
   const currentVersion = useAppUpdateStore((s) => s.currentVersion);
   const openUpdateModal = useAppUpdateStore((s) => s.openModal);
   const checkForUpdatesNow = useAppUpdateStore((s) => s.checkForUpdates);
+  // SPEC-36 P1.6: hide the Update affordance on macOS until Phase 4 ships a feed.
+  const isMacPlatform = useKvmStore(
+    (s) => s.platformPermissions.platform === "macos"
+  );
 
   const row = (id: string, key: keyof AppPrefs) =>
     show(id) && (
@@ -812,7 +817,16 @@ export function GeneralSection({ show }: { show: ShowFn }) {
           {row("M-26", "checkUpdates")}
           {row("M-27", "desktopNotifications")}
           {row("M-28", "batteryAlerts")}
-          {show("M-29") && (
+          {show("M-29") && isMacPlatform && (
+            <div className="py-1">
+              <div className="text-sm text-text-strong">{entry("M-29").label}</div>
+              <p className="text-[11px] text-text-muted">
+                In-app updates are not available on macOS yet. Watch the release
+                page for a signed Apple Silicon build.
+              </p>
+            </div>
+          )}
+          {show("M-29") && !isMacPlatform && (
             <div className="flex items-center justify-between gap-3 pt-2">
               <div>
                 <div className="text-sm text-text-strong">{entry("M-29").label}</div>
