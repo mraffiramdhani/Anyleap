@@ -214,6 +214,8 @@ async fn handle_connection(incoming: quinn::Incoming, ctx: ServerContext) {
             name,
             pin,
             monitors,
+            platform,
+            capabilities,
         } => {
             let accepted = trusted || ctx.check_pin(&pin);
             let ack = KvmPacket::PairAck {
@@ -221,6 +223,10 @@ async fn handle_connection(incoming: quinn::Incoming, ctx: ServerContext) {
                 computer_id: ctx.local_id.clone(),
                 name: ctx.local_name.clone(),
                 monitors: (ctx.monitor_provider)(),
+                // --- SPEC-36 ---
+                platform: Some(super::capabilities::local_platform_name().to_string()),
+                capabilities: super::capabilities::local_capabilities(),
+                // --- /SPEC-36 ---
             };
             let _ = write_frame(&mut send, &ack).await;
             if !accepted {
@@ -229,6 +235,9 @@ async fn handle_connection(incoming: quinn::Incoming, ctx: ServerContext) {
                 conn.close(2u32.into(), b"pairing rejected");
                 return;
             }
+            // --- SPEC-36 ---
+            super::capabilities::set_negotiated_peer(platform.as_deref(), &capabilities);
+            // --- /SPEC-36 ---
             peer_computer_id = Some(computer_id.clone());
             if let Some(mut entry) = trusted_entry {
                 if entry.address != remote_ip || entry.name != name {
@@ -249,6 +258,10 @@ async fn handle_connection(incoming: quinn::Incoming, ctx: ServerContext) {
                 name,
                 pin: String::new(),
                 monitors,
+                // --- SPEC-36 ---
+                platform,
+                capabilities,
+                // --- /SPEC-36 ---
             });
         }
         other if trusted => {
@@ -597,6 +610,7 @@ mod tests {
             width: 1920,
             height: 1080,
             is_primary: true,
+            scale_factor: None,
         }]
     }
 
@@ -632,6 +646,7 @@ mod tests {
             scan_code: 0,
             is_down: true,
             extended: false,
+            hid_usage: None,
         }
     }
 
@@ -674,6 +689,7 @@ mod tests {
             width: w,
             height: h,
             is_primary: true,
+            scale_factor: None,
         };
         let layout_a = vec![mon(1920, 1080)];
         let layout_b = vec![mon(1920, 1080), {
@@ -1229,6 +1245,7 @@ mod tests {
                 width: 1920,
                 height: 1080,
                 is_primary: true,
+                scale_factor: None,
             },
             MonitorDisplay {
                 id: "\\\\.\\DISPLAY2".into(),
@@ -1238,6 +1255,7 @@ mod tests {
                 width: 1920,
                 height: 1080,
                 is_primary: false,
+                scale_factor: None,
             },
         ];
         let linked_mons = vec![
@@ -1249,6 +1267,7 @@ mod tests {
                 width: 1920,
                 height: 1200,
                 is_primary: true,
+                scale_factor: None,
             },
             MonitorDisplay {
                 id: "\\\\.\\DISPLAY_L2".into(),
@@ -1258,6 +1277,7 @@ mod tests {
                 width: 1280,
                 height: 1080,
                 is_primary: false,
+                scale_factor: None,
             },
         ];
         let origin = Point { x: 0, y: 1080 };

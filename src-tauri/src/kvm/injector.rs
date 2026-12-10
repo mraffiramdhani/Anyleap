@@ -565,6 +565,42 @@ pub fn inject_mouse_wheel(delta: i32) {
         }
     }
 }
+// --- SPEC-36 ---
+/// Horizontal wheel/tilt scroll. Windows uses `MOUSEEVENTF_HWHEEL`; macOS
+/// posts a two-axis CoreGraphics scroll event (Phase 1b).
+pub fn inject_mouse_wheel_h(delta: i32) {
+    #[cfg(target_os = "macos")]
+    {
+        // macOS injection lands with the Linked PC adapter.
+        let _ = delta;
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        precheck_blocked("wheel_h");
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: delta as u32,
+                    dwFlags: MOUSEEVENTF_HWHEEL,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        if SendInput(&[input], std::mem::size_of::<INPUT>() as i32) == 0 {
+            note_input_blocked("wheel_h", BlockReason::SendInputZero);
+        }
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = delta;
+    }
+}
+// --- /SPEC-36 ---
 
 pub fn inject_key(key_code: u16, scan_code: u16, is_down: bool, extended: bool) -> (u32, u32) {
     #[cfg(windows)]

@@ -1546,6 +1546,7 @@ mod tests {
             width: w,
             height: h,
             is_primary: primary,
+            scale_factor: None,
         }
     }
 

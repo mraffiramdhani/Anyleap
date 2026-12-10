@@ -2690,6 +2690,7 @@ mod tests {
             width: 1080,
             height: 1920,
             is_primary: false,
+            scale_factor: None,
         };
         assert_eq!(
             compute_seam_strip(&mon, Edge::Left, 0, 1080, 2),

@@ -23,6 +23,91 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 const KVM_PORT: u16 = 4177;
 
+// --- SPEC-36 ---
+/// Result of [`kvm_get_platform_permissions`]. Windows and Linux report every
+/// field as `not_applicable`, so their UI is unchanged.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformPermissions {
+    pub platform: String,
+    pub accessibility: String,
+    pub input_monitoring: String,
+    pub screen_audio_recording: String,
+}
+
+/// Pure mapping from an optional OS probe to the wire status string.
+pub fn permission_status(granted: Option<bool>) -> &'static str {
+    match granted {
+        Some(true) => "granted",
+        Some(false) => "denied",
+        None => "not_applicable",
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_platform_probe {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOHIDCheckAccess(request_type: u32) -> u32;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+
+    /// kIOHIDRequestTypeListenEvent — required to observe keyboard events.
+    const IOHID_REQUEST_TYPE_LISTEN_EVENT: u32 = 1;
+    /// kIOHIDAccessTypeGranted; `1` is denied and `2` is unknown (also denied until granted).
+    const IOHID_ACCESS_TYPE_GRANTED: u32 = 0;
+
+    pub fn accessibility_granted() -> Option<bool> {
+        Some(unsafe { AXIsProcessTrusted() })
+    }
+
+    pub fn input_monitoring_granted() -> Option<bool> {
+        Some(unsafe {
+            IOHIDCheckAccess(IOHID_REQUEST_TYPE_LISTEN_EVENT) == IOHID_ACCESS_TYPE_GRANTED
+        })
+    }
+
+    pub fn screen_audio_recording_granted() -> Option<bool> {
+        Some(unsafe { CGPreflightScreenCaptureAccess() })
+    }
+}
+
+fn platform_permissions() -> PlatformPermissions {
+    #[cfg(target_os = "macos")]
+    {
+        PlatformPermissions {
+            platform: "macos".to_string(),
+            accessibility: permission_status(macos_platform_probe::accessibility_granted())
+                .to_string(),
+            input_monitoring: permission_status(macos_platform_probe::input_monitoring_granted())
+                .to_string(),
+            screen_audio_recording: permission_status(
+                macos_platform_probe::screen_audio_recording_granted(),
+            )
+            .to_string(),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        PlatformPermissions {
+            platform: super::capabilities::local_platform_name().to_string(),
+            accessibility: permission_status(None).to_string(),
+            input_monitoring: permission_status(None).to_string(),
+            screen_audio_recording: permission_status(None).to_string(),
+        }
+    }
+}
+// --- /SPEC-36 ---
+
 /// Receiver side: a remote controller currently drives this PC's cursor (UI status only).
 static RECEIVER_ENTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1890,6 +1975,11 @@ fn build_status(
         receiver_entered: RECEIVER_ENTERED.load(std::sync::atomic::Ordering::Relaxed),
         allow_control: is_host_running,
         linked_peer,
+        // --- SPEC-36 ---
+        local_platform: Some(super::capabilities::local_platform_name().to_string()),
+        peer_platform: super::capabilities::negotiated_peer_platform_name().map(String::from),
+        peer_capabilities: super::capabilities::peer_capabilities(),
+        // --- /SPEC-36 ---
     }
 }
 
@@ -2227,8 +2317,13 @@ async fn start_server_inner(
                     computer_id,
                     name: peer_name,
                     monitors: peer_monitors,
+                    platform,
+                    capabilities,
                     ..
                 } => {
+                    // --- SPEC-36 ---
+                    super::capabilities::set_negotiated_peer(platform.as_deref(), &capabilities);
+                    // --- /SPEC-36 ---
                     let bounds = union_rect(&peer_monitors);
                     if let Some(app_state) = app_h.try_state::<AppState>() {
                         if let Ok(mut kvm) = app_state.kvm.lock() {
@@ -2505,6 +2600,9 @@ async fn start_server_inner(
                 }
                 KvmPacket::PeerDisconnected { computer_id } => {
                     release_receiver_inputs(&rx_state_pkt, "peer_disconnected");
+                    // --- SPEC-36 ---
+                    super::capabilities::clear_negotiated_peer();
+                    // --- /SPEC-36 ---
                     if let Ok(mut st) = rx_state_pkt.lock() {
                         st.seams.clear();
                         st.has_seams = false;
@@ -2612,11 +2710,17 @@ async fn start_server_inner(
                 KvmPacket::MouseWheel { delta } => {
                     injector::inject_mouse_wheel(delta);
                 }
+                // --- SPEC-36 ---
+                KvmPacket::MouseWheelH { delta } => {
+                    injector::inject_mouse_wheel_h(delta);
+                }
+                // --- /SPEC-36 ---
                 KvmPacket::KeyEvent {
                     key_code,
                     scan_code,
                     is_down,
                     extended,
+                    hid_usage: _,
                 } => {
                     if let Ok(mut st) = rx_state_pkt.lock() {
                         st.tracker
@@ -3965,6 +4069,32 @@ pub async fn kvm_emergency_release(state: State<'_, AppState>) -> Result<(), Str
     Ok(())
 }
 
+// --- SPEC-36 ---
+/// macOS TCC permission pre-flight for the Computers tab onboarding banner.
+#[tauri::command]
+pub fn kvm_get_platform_permissions() -> PlatformPermissions {
+    platform_permissions()
+}
+
+/// macOS-only cross-OS input settings. Windows and Linux ignore the call so the
+/// Windows hot path never reads a modifier policy or pointer sensitivity.
+#[tauri::command]
+pub fn kvm_set_macos_input_settings(
+    cross_os_modifier_map: String,
+    pointer_sensitivity: f32,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos_input_state::apply_settings(&cross_os_modifier_map, pointer_sensitivity);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (cross_os_modifier_map, pointer_sensitivity);
+    }
+    Ok(())
+}
+// --- /SPEC-36 ---
+
 #[tauri::command]
 pub async fn kvm_set_debug_log(enabled: bool, app_handle: AppHandle) -> Result<String, String> {
     let log_dir = app_handle.path().app_log_dir().map_err(|e| e.to_string())?;
@@ -4284,6 +4414,7 @@ mod tests {
             width: 1920,
             height: 1080,
             is_primary: true,
+            scale_factor: None,
         }]
     }
 
@@ -4560,6 +4691,7 @@ mod tests {
             width: 1920,
             height: 1200,
             is_primary: true,
+            scale_factor: None,
         }];
         let topo = TopologyConfig {
             computers: vec![
@@ -4604,6 +4736,7 @@ mod tests {
             width: 2560,
             height: 1440,
             is_primary: true,
+            scale_factor: None,
         }];
         let linked_mons = vec![MonitorDisplay {
             id: "\\\\.\\DISPLAY1".into(),
@@ -4613,6 +4746,7 @@ mod tests {
             width: 1920,
             height: 1200,
             is_primary: true,
+            scale_factor: None,
         }];
         let prev_topo = TopologyConfig {
             computers: vec![
@@ -4684,3 +4818,57 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod spec36_permissions_tests {
+    use super::*;
+    #[test]
+    fn permission_status_mapping_is_explicit() {
+        assert_eq!(permission_status(Some(true)), "granted");
+        assert_eq!(permission_status(Some(false)), "denied");
+        assert_eq!(permission_status(None), "not_applicable");
+    }
+
+    #[test]
+    fn platform_permissions_serialize_as_camel_case() {
+        let perms = PlatformPermissions {
+            platform: "macos".into(),
+            accessibility: "granted".into(),
+            input_monitoring: "denied".into(),
+            screen_audio_recording: "not_applicable".into(),
+        };
+        let json = serde_json::to_value(&perms).expect("serialize");
+        assert_eq!(json["platform"], "macos");
+        assert_eq!(json["accessibility"], "granted");
+        assert_eq!(json["inputMonitoring"], "denied");
+        assert_eq!(json["screenAudioRecording"], "not_applicable");
+        assert!(json.get("input_monitoring").is_none());
+    }
+
+    #[test]
+    fn non_macos_reports_every_permission_as_not_applicable() {
+        let perms = platform_permissions();
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(perms.accessibility, "not_applicable");
+            assert_eq!(perms.input_monitoring, "not_applicable");
+            assert_eq!(perms.screen_audio_recording, "not_applicable");
+            assert_eq!(
+                perms.platform,
+                super::super::capabilities::local_platform_name()
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(perms.platform, "macos");
+            for value in [
+                perms.accessibility,
+                perms.input_monitoring,
+                perms.screen_audio_recording,
+            ] {
+                assert!(value == "granted" || value == "denied");
+            }
+        }
+    }
+}
+// --- /SPEC-36 ---

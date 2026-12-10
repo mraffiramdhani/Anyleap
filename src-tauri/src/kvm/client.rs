@@ -20,6 +20,10 @@ pub struct PeerInfo {
     pub computer_id: String,
     pub name: String,
     pub monitors: Vec<MonitorDisplay>,
+    // --- SPEC-36 ---
+    pub platform: Option<String>,
+    pub capabilities: Vec<String>,
+    // --- /SPEC-36 ---
 }
 
 pub struct KvmClientHandle {
@@ -36,6 +40,10 @@ pub struct KvmClientHandle {
     // --- /SPEC-25b ---
     pub conn: quinn::Connection,
     pub delta_seq: Arc<AtomicU32>,
+    // --- SPEC-36 ---
+    pub peer_platform: Option<String>,
+    pub peer_capabilities: Vec<String>,
+    // --- /SPEC-36 ---
     _endpoint: quinn::Endpoint,
 }
 
@@ -98,6 +106,10 @@ pub async fn handshake(
         name: local_name,
         pin: pin.clone().unwrap_or_default(),
         monitors: local_monitors,
+        // --- SPEC-36 ---
+        platform: Some(super::capabilities::local_platform_name().to_string()),
+        capabilities: super::capabilities::local_capabilities(),
+        // --- /SPEC-36 ---
     };
     write_frame(&mut send, &hello)
         .await
@@ -113,6 +125,8 @@ pub async fn handshake(
             computer_id,
             name,
             monitors,
+            platform,
+            capabilities,
         }))) => {
             if pin.is_some() || known.is_some() {
                 trust.add(TrustedPeer {
@@ -122,6 +136,9 @@ pub async fn handshake(
                     address: ip.to_string(),
                 });
             }
+            // --- SPEC-36 ---
+            super::capabilities::set_negotiated_peer(platform.as_deref(), &capabilities);
+            // --- /SPEC-36 ---
             Ok((
                 endpoint,
                 conn,
@@ -131,6 +148,10 @@ pub async fn handshake(
                     computer_id,
                     name,
                     monitors,
+                    // --- SPEC-36 ---
+                    platform,
+                    capabilities,
+                    // --- /SPEC-36 ---
                 },
             ))
         }
@@ -213,6 +234,7 @@ impl KvmClientHandle {
                 let _ = in_tx.send(packet);
             }
             in_connected.store(false, Ordering::Relaxed);
+            super::capabilities::clear_negotiated_peer();
             let _ = in_tx.send(KvmPacket::SessionDisconnect);
         });
 
@@ -275,6 +297,10 @@ impl KvmClientHandle {
             // --- /SPEC-25b ---
             conn,
             delta_seq: Arc::new(AtomicU32::new(0)),
+            // --- SPEC-36 ---
+            peer_platform: peer_info.platform,
+            peer_capabilities: peer_info.capabilities,
+            // --- /SPEC-36 ---
             _endpoint: endpoint,
         })
     }

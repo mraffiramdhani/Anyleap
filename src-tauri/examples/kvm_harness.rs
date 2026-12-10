@@ -485,6 +485,7 @@ Options:
                         width: 1920,
                         height: 1080,
                         is_primary: true,
+                        scale_factor: None,
                     });
                 let win_w = 480;
                 let win_h = 120;
@@ -578,6 +579,7 @@ Options:
                     scan_code,
                     is_down: true,
                     extended: false,
+                    hid_usage: None,
                 })
                 .await?;
             tokio::time::sleep(Duration::from_millis(8)).await;
@@ -587,6 +589,7 @@ Options:
                     scan_code,
                     is_down: false,
                     extended: false,
+                    hid_usage: None,
                 })
                 .await?;
             tokio::time::sleep(Duration::from_millis(12)).await;

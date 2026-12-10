@@ -1,4 +1,9 @@
 pub mod blocked_notice;
+// --- SPEC-36 ---
+pub mod capabilities;
+pub mod keymap;
+pub mod macos_input_state;
+// --- /SPEC-36 ---
 pub mod client;
 pub mod clipboard;
 pub mod commands;

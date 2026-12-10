@@ -736,6 +736,7 @@ fn compute_return_position(
         width: TRAP_MON_W.load(Ordering::Relaxed),
         height: TRAP_MON_H.load(Ordering::Relaxed),
         is_primary: true,
+        scale_factor: None,
     };
     let peer_union = ScreenRect {
         x: 0,
@@ -1102,6 +1103,7 @@ impl HookController {
                         width: c.bounds.width,
                         height: c.bounds.height,
                         is_primary: true,
+                        scale_factor: None,
                     }]
                 } else {
                     Vec::new()
@@ -3325,6 +3327,11 @@ unsafe fn handle_keyboard_event(n_code: i32, w_param: WPARAM, l_param: LPARAM) -
             scan_code,
             is_down,
             extended,
+            // --- SPEC-36 ---
+            // Windows adds the canonical HID usage for cross-OS peers but keeps
+            // injecting/forwarding the legacy fields verbatim (no remap).
+            hid_usage: super::keymap::win_scancode_to_hid(scan_code, extended, vk_code),
+            // --- /SPEC-36 ---
         });
         return Some(LRESULT(1));
     }
@@ -3789,6 +3796,7 @@ mod tests {
             width: 1920,
             height: 1080,
             is_primary: true,
+            scale_factor: None,
         };
         let right_mon = MonitorDisplay {
             id: "mon-2".into(),
@@ -3798,6 +3806,7 @@ mod tests {
             width: 1920,
             height: 1080,
             is_primary: false,
+            scale_factor: None,
         };
         let bounds = collect_edge_monitor_bounds(
             &[left_mon.clone(), right_mon.clone()],

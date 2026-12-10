@@ -121,6 +121,10 @@ pub fn run() {
             kvm::commands::kvm_send_file,
             kvm::commands::kvm_update_topology,
             kvm::commands::kvm_emergency_release,
+            // --- SPEC-36 ---
+            kvm::commands::kvm_get_platform_permissions,
+            kvm::commands::kvm_set_macos_input_settings,
+            // --- /SPEC-36 ---
             kvm::commands::kvm_set_debug_log,
             kvm::commands::kvm_get_debug_log_path,
             kvm::commands::kvm_open_debug_log_folder,
@@ -208,6 +212,17 @@ pub fn run() {
             }
             // Wheel-to-swipe hook/worker/refresher threads (Windows no-ops elsewhere).
             wheel_swipe::init(app.handle());
+            // --- SPEC-36 ---
+            // Display plug/unplug & resolution changes refresh topology on macOS
+            // (the Windows equivalent follows SPEC-24 hot-plug handling).
+            {
+                let handle = app.handle().clone();
+                kvm::monitors::start_display_watcher(move || {
+                    use tauri::Emitter;
+                    let _ = handle.emit("kvm-monitors-changed", ());
+                });
+            }
+            // --- /SPEC-36 ---
             // --- SPEC-25b ---
             kvm::audio::restore_mute_from_crash_marker();
             // --- /SPEC-25b ---

@@ -71,6 +71,14 @@ pub enum KvmPacket {
         pin: String,
         #[serde(default)]
         monitors: Vec<MonitorDisplay>,
+        // --- SPEC-36 ---
+        /// `"windows"` | `"macos"` | `"linux"`; `None` from a legacy peer.
+        #[serde(default)]
+        platform: Option<String>,
+        /// Capability tokens (SPEC-36 §4.1).
+        #[serde(default)]
+        capabilities: Vec<String>,
+        // --- /SPEC-36 ---
     },
     PairAck {
         accepted: bool,
@@ -78,6 +86,12 @@ pub enum KvmPacket {
         name: String,
         #[serde(default)]
         monitors: Vec<MonitorDisplay>,
+        // --- SPEC-36 ---
+        #[serde(default)]
+        platform: Option<String>,
+        #[serde(default)]
+        capabilities: Vec<String>,
+        // --- /SPEC-36 ---
     },
     MouseButton {
         button: u8, // 1 = Left, 2 = Right, 3 = Middle
@@ -91,6 +105,11 @@ pub enum KvmPacket {
         scan_code: u16,
         is_down: bool,
         extended: bool,
+        // --- SPEC-36 ---
+        /// USB HID Keyboard/Keypad usage (page `0x07`). `None` from legacy peers.
+        #[serde(default)]
+        hid_usage: Option<u16>,
+        // --- /SPEC-36 ---
     },
     CursorEnter {
         edge: String,
@@ -200,6 +219,13 @@ pub enum KvmPacket {
         roles: Vec<String>,
     },
     // --- end SPEC-25a ---
+    // --- SPEC-36 ---
+    /// Horizontal wheel/tilt scroll in Windows `±120` notch units. Older peers
+    /// skip it through `read_frame_skip_unknown`.
+    MouseWheelH {
+        delta: i32,
+    },
+    // --- /SPEC-36 ---
 }
 
 fn default_drag_button() -> u8 {
@@ -281,6 +307,17 @@ pub struct KvmStatus {
     /// Single active link and this PC's role in it; None when unlinked.
     #[serde(default)]
     pub linked_peer: Option<LinkedPeerInfo>,
+    // --- SPEC-36 ---
+    /// OS this build runs on: `"windows"` | `"macos"` | `"linux"`.
+    #[serde(default)]
+    pub local_platform: Option<String>,
+    /// Negotiated peer platform (`None` before a session advertises it).
+    #[serde(default)]
+    pub peer_platform: Option<String>,
+    /// Negotiated peer capability tokens.
+    #[serde(default)]
+    pub peer_capabilities: Vec<String>,
+    // --- /SPEC-36 ---
 }
 
 /// Outbound traffic: control packets or a clipboard image (own uni stream).
@@ -575,11 +612,83 @@ mod tests {
             scan_code: 30,
             is_down: true,
             extended: false,
+            hid_usage: Some(0x04),
         };
         let json = serde_json::to_string(&packet).expect("serialize");
         let decoded: KvmPacket = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(packet, decoded);
     }
+
+    // --- SPEC-36 ---
+    #[test]
+    fn legacy_pair_and_key_event_deserialize_with_defaults() {
+        let legacy_pair = r#"{"type":"Pair","payload":{"computer_id":"pc-1","name":"Old PC","pin":"123456","monitors":[]}}"#;
+        let pair: KvmPacket = serde_json::from_str(legacy_pair).expect("legacy pair");
+        assert_eq!(
+            pair,
+            KvmPacket::Pair {
+                computer_id: "pc-1".into(),
+                name: "Old PC".into(),
+                pin: "123456".into(),
+                monitors: vec![],
+                platform: None,
+                capabilities: vec![],
+            }
+        );
+
+        let legacy_ack = r#"{"type":"PairAck","payload":{"accepted":true,"computer_id":"pc-2","name":"Old Peer","monitors":[]}}"#;
+        let ack: KvmPacket = serde_json::from_str(legacy_ack).expect("legacy ack");
+        assert_eq!(
+            ack,
+            KvmPacket::PairAck {
+                accepted: true,
+                computer_id: "pc-2".into(),
+                name: "Old Peer".into(),
+                monitors: vec![],
+                platform: None,
+                capabilities: vec![],
+            }
+        );
+
+        let legacy_key = r#"{"type":"KeyEvent","payload":{"key_code":67,"scan_code":46,"is_down":true,"extended":false}}"#;
+        let key: KvmPacket = serde_json::from_str(legacy_key).expect("legacy key");
+        assert_eq!(
+            key,
+            KvmPacket::KeyEvent {
+                key_code: 67,
+                scan_code: 46,
+                is_down: true,
+                extended: false,
+                hid_usage: None,
+            }
+        );
+    }
+
+    #[test]
+    fn spec36_pair_and_key_event_round_trip() {
+        let pair = KvmPacket::Pair {
+            computer_id: "mac-1".into(),
+            name: "MacBook Pro".into(),
+            pin: String::new(),
+            monitors: vec![],
+            platform: Some("macos".into()),
+            capabilities: vec!["hid_keys".into()],
+        };
+        let json = serde_json::to_string(&pair).expect("serialize pair");
+        assert_eq!(serde_json::from_str::<KvmPacket>(&json).unwrap(), pair);
+
+        let key = KvmPacket::KeyEvent {
+            key_code: 0xA2,
+            scan_code: 0x1D,
+            is_down: true,
+            extended: false,
+            hid_usage: Some(0xE3),
+        };
+        let json = serde_json::to_string(&key).expect("serialize key");
+        assert_eq!(serde_json::from_str::<KvmPacket>(&json).unwrap(), key);
+    }
+
+    // --- /SPEC-36 ---
 
     #[test]
     fn test_cursor_enter_defaults_and_roundtrip() {
@@ -886,4 +995,13 @@ mod tests {
             .unwrap();
         assert_eq!(end, None);
     }
+
+    // --- SPEC-36 (horizontal wheel) ---
+    #[test]
+    fn mouse_wheel_h_round_trips() {
+        let pkt = KvmPacket::MouseWheelH { delta: -120 };
+        let json = serde_json::to_string(&pkt).unwrap();
+        assert_eq!(serde_json::from_str::<KvmPacket>(&json).unwrap(), pkt);
+    }
+    // --- /SPEC-36 (horizontal wheel) ---
 }
