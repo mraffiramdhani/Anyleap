@@ -161,8 +161,11 @@ fn release_tracked_inputs(keys: Vec<super::input_logic::TrackedKey>, buttons: Ve
         let _ = injector::inject_mouse_button(b, false);
     }
     for k in keys {
-        let _ = injector::inject_key(k.key_code, k.scan_code, false, k.extended);
+        let _ = injector::inject_key(k.key_code, k.scan_code, false, k.extended, None);
     }
+    // --- SPEC-36 ---
+    injector::release_all_macos();
+    // --- /SPEC-36 ---
 }
 
 fn release_receiver_inputs(rx_state: &Arc<Mutex<ReceiverSessionState>>, reason: &'static str) {
@@ -2720,7 +2723,7 @@ async fn start_server_inner(
                     scan_code,
                     is_down,
                     extended,
-                    hid_usage: _,
+                    hid_usage,
                 } => {
                     if let Ok(mut st) = rx_state_pkt.lock() {
                         st.tracker
@@ -2735,7 +2738,7 @@ async fn start_server_inner(
                         (0, None)
                     };
                     let (sent, last_err) =
-                        injector::inject_key(key_code, scan_code, is_down, extended);
+                        injector::inject_key(key_code, scan_code, is_down, extended, hid_usage);
                     if log_enabled {
                         debug_log::record_event(debug_log::DebugEvent::RemoteKey {
                             ts_us: debug_log::now_us(),

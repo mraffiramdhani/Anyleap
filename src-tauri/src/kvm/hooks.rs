@@ -3070,28 +3070,29 @@ unsafe fn perform_engage_leap(expected_gen: u32) -> bool {
         }
     }
 
-    let (tracker_before, released, send_input_us) =
-        if let Ok(mut tracker) = controller_tracker().try_lock() {
-            let before = if log_enabled {
-                KeySnapshot::from_slice(tracker.held_keys())
-            } else {
-                KeySnapshot::lock_failed()
-            };
-            let keys = tracker.release_keys();
-            let rel_snap = if log_enabled {
-                KeySnapshot::from_slice(&keys)
-            } else {
-                KeySnapshot::lock_failed()
-            };
-            let t0 = log_enabled.then(std::time::Instant::now);
-            for k in &keys {
-                let _ = super::injector::inject_key(k.key_code, k.scan_code, false, k.extended);
-            }
-            let elapsed_us = t0.map(|t| t.elapsed().as_micros() as u64).unwrap_or(0);
-            (before, rel_snap, elapsed_us)
+    let (tracker_before, released, send_input_us) = if let Ok(mut tracker) =
+        controller_tracker().try_lock()
+    {
+        let before = if log_enabled {
+            KeySnapshot::from_slice(tracker.held_keys())
         } else {
-            (KeySnapshot::lock_failed(), KeySnapshot::lock_failed(), 0)
+            KeySnapshot::lock_failed()
         };
+        let keys = tracker.release_keys();
+        let rel_snap = if log_enabled {
+            KeySnapshot::from_slice(&keys)
+        } else {
+            KeySnapshot::lock_failed()
+        };
+        let t0 = log_enabled.then(std::time::Instant::now);
+        for k in &keys {
+            let _ = super::injector::inject_key(k.key_code, k.scan_code, false, k.extended, None);
+        }
+        let elapsed_us = t0.map(|t| t.elapsed().as_micros() as u64).unwrap_or(0);
+        (before, rel_snap, elapsed_us)
+    } else {
+        (KeySnapshot::lock_failed(), KeySnapshot::lock_failed(), 0)
+    };
 
     record_hook_tick();
 

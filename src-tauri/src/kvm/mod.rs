@@ -13,6 +13,9 @@ pub mod files;
 pub mod hooks;
 pub mod identity;
 pub mod injector;
+// --- SPEC-36 ---
+pub mod injector_macos;
+// --- /SPEC-36 ---
 pub mod input_logic;
 pub mod monitors;
 pub mod protocol;

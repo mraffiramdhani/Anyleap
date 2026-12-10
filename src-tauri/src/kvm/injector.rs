@@ -186,6 +186,12 @@ pub fn ensure_cursor_visible_with_nudge(context: &str) {
 }
 
 pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        return super::injector_macos::get_cursor_pos();
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         let mut pt = POINT::default();
@@ -193,7 +199,14 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
             return Some((pt.x, pt.y));
         }
     }
-    None
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        None
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
 }
 
 /// Minimum spacing between blocked-input reports.
@@ -228,6 +241,12 @@ pub enum BlockReason {
     ElevatedForeground,
     SecureDesktop,
     SendInputZero,
+    // --- SPEC-36 ---
+    /// macOS Linked PC lacks the Accessibility TCC grant.
+    AccessibilityDenied,
+    /// macOS secure event input is active (password prompt, lock screen).
+    SecureInput,
+    // --- /SPEC-36 ---
 }
 
 impl BlockReason {
@@ -236,6 +255,10 @@ impl BlockReason {
             BlockReason::ElevatedForeground => "elevated_foreground",
             BlockReason::SecureDesktop => "secure_desktop",
             BlockReason::SendInputZero => "sendinput_zero",
+            // --- SPEC-36 ---
+            BlockReason::AccessibilityDenied => "accessibility_denied",
+            BlockReason::SecureInput => "secure_input",
+            // --- /SPEC-36 ---
         }
     }
 }
@@ -427,6 +450,12 @@ pub fn normalize_virtual_desk(x: i32, y: i32, vx: i32, vy: i32, vw: i32, vh: i32
 /// Moves the cursor via a real absolute `SendInput` move so shell surfaces see hover.
 /// Returns false when the input was rejected (blocked by UIPI or no input desktop).
 pub fn inject_mouse_move_absolute(x: i32, y: i32) -> bool {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        return super::injector_macos::inject_mouse_move_absolute(x, y);
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         precheck_blocked("move");
@@ -461,7 +490,7 @@ pub fn inject_mouse_move_absolute(x: i32, y: i32) -> bool {
         }
         true
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = (x, y);
         false
@@ -469,6 +498,13 @@ pub fn inject_mouse_move_absolute(x: i32, y: i32) -> bool {
 }
 
 pub fn inject_mouse_delta(dx: i32, dy: i32) {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::inject_mouse_delta(dx, dy);
+        return;
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         precheck_blocked("move_rel");
@@ -489,9 +525,22 @@ pub fn inject_mouse_delta(dx: i32, dy: i32) {
             note_input_blocked("move_rel", BlockReason::SendInputZero);
         }
     }
+    // --- SPEC-36 ---
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = (dx, dy);
+    }
+    // --- /SPEC-36 ---
 }
 
 pub fn set_cursor_position(x: i32, y: i32) {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::set_cursor_position(x, y);
+        return;
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         let _ = SetCursorPos(x, y);
@@ -499,6 +548,12 @@ pub fn set_cursor_position(x: i32, y: i32) {
 }
 
 pub fn inject_mouse_button(button: u8, is_down: bool) -> (u32, u32) {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        return super::injector_macos::inject_mouse_button(button, is_down);
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         precheck_blocked("button");
@@ -536,7 +591,7 @@ pub fn inject_mouse_button(button: u8, is_down: bool) -> (u32, u32) {
         };
         (sent, err)
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = (button, is_down);
         (0, 0)
@@ -544,6 +599,13 @@ pub fn inject_mouse_button(button: u8, is_down: bool) -> (u32, u32) {
 }
 
 pub fn inject_mouse_wheel(delta: i32) {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::inject_mouse_wheel(delta);
+        return;
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         precheck_blocked("wheel");
@@ -564,15 +626,21 @@ pub fn inject_mouse_wheel(delta: i32) {
             note_input_blocked("wheel", BlockReason::SendInputZero);
         }
     }
+    // --- SPEC-36 ---
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = delta;
+    }
+    // --- /SPEC-36 ---
 }
+
 // --- SPEC-36 ---
-/// Horizontal wheel/tilt scroll. Windows uses `MOUSEEVENTF_HWHEEL`; macOS
-/// posts a two-axis CoreGraphics scroll event (Phase 1b).
+/// Horizontal wheel/tilt scroll. Windows uses `MOUSEEVENTF_HWHEEL`; macOS posts a
+/// two-axis CoreGraphics scroll event.
 pub fn inject_mouse_wheel_h(delta: i32) {
     #[cfg(target_os = "macos")]
     {
-        // macOS injection lands with the Linked PC adapter.
-        let _ = delta;
+        super::injector_macos::inject_mouse_wheel_h(delta);
         return;
     }
     #[cfg(windows)]
@@ -602,28 +670,74 @@ pub fn inject_mouse_wheel_h(delta: i32) {
 }
 // --- /SPEC-36 ---
 
-pub fn inject_key(key_code: u16, scan_code: u16, is_down: bool, extended: bool) -> (u32, u32) {
+/// Window `KEYBDINPUT` shape derived from the legacy wire fields.
+///
+/// Pure so the Windows regression test can prove that adding `hid_usage` never
+/// changes what Windows sends (`SPEC-36` P1.8): Windows ignores the canonical HID
+/// usage and injects `key_code`/`scan_code`/`extended` verbatim.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WinKeyInput {
+    pub vk: u16,
+    pub scan: u16,
+    pub flags: u32,
+}
+
+/// `KEYEVENTF_KEYUP` | `KEYEVENTF_EXTENDEDKEY` | `KEYEVENTF_SCANCODE`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn win_key_input(
+    key_code: u16,
+    scan_code: u16,
+    is_down: bool,
+    extended: bool,
+    _hid_usage: Option<u16>,
+) -> WinKeyInput {
+    const KEYUP: u32 = 0x0002;
+    const EXTENDED: u32 = 0x0001;
+    const SCANCODE: u32 = 0x0008;
+    let mut flags = 0u32;
+    if !is_down {
+        flags |= KEYUP;
+    }
+    if extended {
+        flags |= EXTENDED;
+    }
+    if scan_code > 0 {
+        flags |= SCANCODE;
+    }
+    WinKeyInput {
+        vk: key_code,
+        scan: scan_code,
+        flags,
+    }
+}
+
+pub fn inject_key(
+    key_code: u16,
+    scan_code: u16,
+    is_down: bool,
+    extended: bool,
+    hid_usage: Option<u16>,
+) -> (u32, u32) {
+    // --- SPEC-36 ---
+    #[cfg(target_os = "macos")]
+    {
+        return super::injector_macos::inject_key(
+            key_code, scan_code, is_down, extended, hid_usage,
+        );
+    }
+    // --- /SPEC-36 ---
     #[cfg(windows)]
     unsafe {
         precheck_blocked("key");
-        let mut flags = KEYBD_EVENT_FLAGS(0);
-        if !is_down {
-            flags |= KEYEVENTF_KEYUP;
-        }
-        if extended {
-            flags |= KEYEVENTF_EXTENDEDKEY;
-        }
-        if scan_code > 0 {
-            flags |= KEYEVENTF_SCANCODE;
-        }
-
+        let shape = win_key_input(key_code, scan_code, is_down, extended, hid_usage);
         let input = INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(key_code),
-                    wScan: scan_code,
-                    dwFlags: flags,
+                    wVk: VIRTUAL_KEY(shape.vk),
+                    wScan: shape.scan,
+                    dwFlags: KEYBD_EVENT_FLAGS(shape.flags),
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -640,12 +754,46 @@ pub fn inject_key(key_code: u16, scan_code: u16, is_down: bool, extended: bool) 
         };
         (sent, err)
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
-        let _ = (key_code, scan_code, is_down, extended);
+        let _ = (key_code, scan_code, is_down, extended, hid_usage);
         (0, 0)
     }
 }
+
+// --- SPEC-36 ---
+/// Releases every macOS-tracked held key and modifier (ReleaseAll /
+/// EmergencyRelease / peer disconnect). No-op on Windows, which releases through
+/// the tracked-input path.
+pub fn release_all_macos() {
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::release_all();
+    }
+}
+
+/// Pointer scale factor of the monitor under the entry point, used by the macOS
+/// injector to normalize wire pixels to logical points. No-op on Windows, which
+/// consumes raw pixels.
+pub fn set_pointer_target_scale(scale_factor: f32) {
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::set_target_scale_factor(scale_factor);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = scale_factor;
+    }
+}
+
+/// Resets macOS pointer/modifier/click state when a receiver session starts or ends.
+pub fn reset_macos_injection_state() {
+    #[cfg(target_os = "macos")]
+    {
+        super::injector_macos::reset_state();
+    }
+}
+// --- /SPEC-36 ---
 
 #[cfg(test)]
 mod tests {
@@ -761,6 +909,40 @@ mod tests {
         assert!(take_post_unlock_nudge_pending());
         assert!(!take_post_unlock_nudge_pending());
     }
+
+    // --- SPEC-36 ---
+    #[test]
+    fn win_key_input_ignores_hid_usage_byte_for_byte() {
+        // Legacy v1.x sender (no hid_usage) and a SPEC-36 sender must produce the
+        // exact same Windows INPUT shape: Windows never remaps or re-derives keys.
+        for (vk, scan, extended) in [
+            (0x43u16, 0x2Eu16, false),
+            (0xA2, 0x1D, false),
+            (0x25, 0x4B, true),
+            (0x70, 0x3B, false),
+        ] {
+            for is_down in [true, false] {
+                let legacy = win_key_input(vk, scan, is_down, extended, None);
+                let with_hid = win_key_input(vk, scan, is_down, extended, Some(0xE3));
+                assert_eq!(legacy, with_hid);
+                assert_eq!(legacy.vk, vk);
+                assert_eq!(legacy.scan, scan);
+                assert_eq!((legacy.flags & 0x0001) != 0, extended);
+                assert_eq!((legacy.flags & 0x0002) != 0, !is_down);
+                assert_eq!((legacy.flags & 0x0008) != 0, scan > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn macos_block_reason_strings_match_spec() {
+        assert_eq!(
+            BlockReason::AccessibilityDenied.as_str(),
+            "accessibility_denied"
+        );
+        assert_eq!(BlockReason::SecureInput.as_str(), "secure_input");
+    }
+    // --- /SPEC-36 ---
 }
 
 #[cfg(test)]

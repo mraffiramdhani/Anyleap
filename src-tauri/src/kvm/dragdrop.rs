@@ -1315,9 +1315,9 @@ mod win_ole {
                     std::thread::spawn(move || {
                         // Cancel the local OLE DoDragDrop cleanly from a helper thread (never a hook callback).
                         let (d_sent, d_err) =
-                            super::super::injector::inject_key(0x1B, 0x01, true, false);
+                            super::super::injector::inject_key(0x1B, 0x01, true, false, None);
                         let (u_sent, u_err) =
-                            super::super::injector::inject_key(0x1B, 0x01, false, false);
+                            super::super::injector::inject_key(0x1B, 0x01, false, false, None);
                         crate::kvm::debug_log::note(|| {
                             format!(
                                 "DRAG_ESCAPE_INJECT down_sent={d_sent}(err={d_err}) up_sent={u_sent}(err={u_err})"

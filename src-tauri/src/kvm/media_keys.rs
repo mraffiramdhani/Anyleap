@@ -190,7 +190,7 @@ pub fn current_media_key_target_for_vk(vk: u16, cursor_on_linked: bool) -> Media
 /// Inject a received media key on the Linked PC (called from async packet loop, never a hook).
 pub fn inject_media_key(vk: u16, is_down: bool) {
     if is_media_key(vk) {
-        let _ = super::injector::inject_key(vk, 0, is_down, false);
+        let _ = super::injector::inject_key(vk, 0, is_down, false, None);
     }
 }
 
