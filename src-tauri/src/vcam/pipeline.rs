@@ -18,9 +18,7 @@ use image::ColorType;
 use tauri::{AppHandle, Emitter};
 use windows::core::PCWSTR;
 use windows::Win32::Media::MediaFoundation::{
-    IMFVirtualCamera, MFCreateVirtualCamera, MFShutdown, MFStartup,
-    MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime_Session,
-    MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL, MF_VERSION,
+    IMFVirtualCamera, MFShutdown, MFStartup, MFSTARTUP_FULL, MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -157,15 +155,10 @@ impl LiveVcamSession {
                 .map_err(|e| format!("MFStartup failed: {e:?}"))?;
             let friendly_w = to_wide_null(VCAM_FRIENDLY_NAME);
             let clsid_w = to_wide_null(VCAM_CLSID_STR);
-            let cam = MFCreateVirtualCamera(
-                MFVirtualCameraType_SoftwareCameraSource,
-                MFVirtualCameraLifetime_Session,
-                MFVirtualCameraAccess_CurrentUser,
+            let cam = super::win11::create_virtual_camera_dynamic(
                 PCWSTR(friendly_w.as_ptr()),
                 PCWSTR(clsid_w.as_ptr()),
-                None,
-            )
-            .map_err(|e| format!("MFCreateVirtualCamera failed: {e:?}"))?;
+            )?;
             cam.Start(None)
                 .map_err(|e| format!("IMFVirtualCamera::Start failed: {e:?}"))?;
             cam

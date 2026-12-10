@@ -12,16 +12,18 @@ use anyleap_vcam_ipc::{
     DEFAULT_WIDTH, VCAM_CLSID_STR, VCAM_DIR, VCAM_FRIENDLY_NAME,
 };
 use tauri::{AppHandle, Emitter, Manager};
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{Interface, GUID, HRESULT, PCSTR, PCWSTR, PWSTR};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFVirtualCamera, MFCreateAttributes, MFCreateVirtualCamera, MFEnumDeviceSources,
-    MFShutdown, MFStartup, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime_Session,
-    MFVirtualCameraType_SoftwareCameraSource, MFSTARTUP_FULL, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,
-    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID, MF_VERSION,
+    IMFActivate, IMFVirtualCamera, MFCreateAttributes, MFEnumDeviceSources, MFShutdown, MFStartup,
+    MFVirtualCameraAccess, MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime,
+    MFVirtualCameraLifetime_Session, MFVirtualCameraType, MFVirtualCameraType_SoftwareCameraSource,
+    MFSTARTUP_FULL, MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+    MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::UI::Shell::ShellExecuteExW;
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
@@ -76,6 +78,50 @@ pub fn windows_build_number() -> u32 {
 
 pub fn is_mf_vcam_supported() -> bool {
     is_build_supported(windows_build_number())
+}
+
+type MFCreateVirtualCameraFn = unsafe extern "system" fn(
+    MFVirtualCameraType,
+    MFVirtualCameraLifetime,
+    MFVirtualCameraAccess,
+    PCWSTR,
+    PCWSTR,
+    *const GUID,
+    u32,
+    *mut *mut core::ffi::c_void,
+) -> HRESULT;
+
+/// Dynamically resolve `MFCreateVirtualCamera` from `mfsensorgroup.dll` at runtime
+/// so Windows 10 machines (which lack this Windows 11 export) can still launch AnyLeap.
+pub(super) unsafe fn create_virtual_camera_dynamic(
+    friendly_name: PCWSTR,
+    source_id: PCWSTR,
+) -> Result<IMFVirtualCamera, String> {
+    let dll_w = to_wide_null("mfsensorgroup.dll");
+    let hmod = LoadLibraryW(PCWSTR(dll_w.as_ptr()))
+        .map_err(|e| format!("mfsensorgroup.dll unavailable (requires Windows 11): {e:?}"))?;
+    let proc = GetProcAddress(hmod, PCSTR(c"MFCreateVirtualCamera".as_ptr().cast::<u8>()))
+        .ok_or_else(|| {
+            "MFCreateVirtualCamera entrypoint not found (requires Windows 11)".to_string()
+        })?;
+    let create_fn: MFCreateVirtualCameraFn = std::mem::transmute(proc);
+    let mut raw: *mut core::ffi::c_void = std::ptr::null_mut();
+    let hr = create_fn(
+        MFVirtualCameraType_SoftwareCameraSource,
+        MFVirtualCameraLifetime_Session,
+        MFVirtualCameraAccess_CurrentUser,
+        friendly_name,
+        source_id,
+        std::ptr::null(),
+        0,
+        &mut raw,
+    );
+    hr.ok()
+        .map_err(|e| format!("MFCreateVirtualCamera failed: {e:?}"))?;
+    if raw.is_null() {
+        return Err("MFCreateVirtualCamera returned null interface".to_string());
+    }
+    Ok(IMFVirtualCamera::from_raw(raw))
 }
 
 pub fn registered_dll_path() -> Option<String> {
@@ -580,15 +626,10 @@ impl VcamState {
                 .map_err(|e| format!("MFStartup failed: {e:?}"))?;
             let friendly_w = to_wide_null(VCAM_FRIENDLY_NAME);
             let clsid_w = to_wide_null(VCAM_CLSID_STR);
-            let cam = MFCreateVirtualCamera(
-                MFVirtualCameraType_SoftwareCameraSource,
-                MFVirtualCameraLifetime_Session,
-                MFVirtualCameraAccess_CurrentUser,
+            let cam = create_virtual_camera_dynamic(
                 PCWSTR(friendly_w.as_ptr()),
                 PCWSTR(clsid_w.as_ptr()),
-                None,
-            )
-            .map_err(|e| format!("MFCreateVirtualCamera failed: {e:?}"))?;
+            )?;
             cam.Start(None)
                 .map_err(|e| format!("IMFVirtualCamera::Start failed: {e:?}"))?;
             cam
