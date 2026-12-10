@@ -1,11 +1,17 @@
+#[cfg(windows)]
 use super::debug_log;
 use super::media_keys;
-use super::protocol::{encode_audio_datagram, AudioDatagram, KvmPacket, Outbound};
+#[cfg(windows)]
+use super::protocol::encode_audio_datagram;
+use super::protocol::{AudioDatagram, KvmPacket, Outbound};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
+#[cfg(windows)]
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{broadcast, mpsc};
@@ -778,7 +784,7 @@ pub fn on_linked_audio_start(
     }
     #[cfg(not(windows))]
     {
-        let _ = (stop, mute_local, audio_out_tx);
+        let _ = (stop, mute_local, audio_out_tx, gen);
     }
 }
 

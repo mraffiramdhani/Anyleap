@@ -1,4 +1,6 @@
-use super::protocol::{KvmPacket, Outbound};
+#[cfg(windows)]
+use super::protocol::KvmPacket;
+use super::protocol::Outbound;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -265,6 +267,10 @@ pub fn set_clipboard_text(text: &str) -> Result<(), String> {
             SUPPRESS_ECHO.store(false, Ordering::SeqCst);
             return Err("Failed to open clipboard".to_string());
         }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
     }
 
     tokio::spawn(async {
@@ -538,6 +544,10 @@ pub fn start_clipboard_sync(
                     }
                 }
             }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (tx, is_running, peer_connected);
         }
     });
 }

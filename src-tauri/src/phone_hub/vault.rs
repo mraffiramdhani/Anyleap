@@ -1354,6 +1354,7 @@ pub fn phone_delete_all_notification_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::time::Duration;
 
     fn temp_test_dir(tag: &str) -> PathBuf {

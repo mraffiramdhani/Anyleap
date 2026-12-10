@@ -105,6 +105,17 @@ pub fn reset_state() {
     imp::reset_state();
 }
 
+pub fn get_cursor_pos() -> Option<(i32, i32)> {
+    #[cfg(target_os = "macos")]
+    {
+        imp::get_cursor_pos()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
 /// `kCGEventSourceUserData` magic: `"ALKV"`.
 pub const INJECTED_TAG: i64 = 0x414C_4B56;
 
@@ -326,9 +337,8 @@ mod imp {
         let (pos, px, py, mask) = {
             let mut state = lock_state();
             let sens = macos_input_state::pointer_sensitivity();
-            let (px, py) = state
-                .scaler
-                .wire_to_points(dx, dy, state.scale_factor, sens);
+            let scale_factor = state.scale_factor;
+            let (px, py) = state.scaler.wire_to_points(dx, dy, scale_factor, sens);
             let next = clamp_to_bounds(
                 (state.cursor.0 + px as f64, state.cursor.1 + py as f64),
                 state.bounds,

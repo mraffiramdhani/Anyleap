@@ -1,7 +1,13 @@
-use super::debug_log::{self, DebugEvent, HookKind, KeyDecision, KeySnapshot};
+use super::debug_log::{self, DebugEvent};
+#[cfg(windows)]
+use super::debug_log::{HookKind, KeyDecision, KeySnapshot};
 use super::input_logic::{
-    compute_seams, detect_controller_edge, detect_controller_edge_seams, map_controller_return_pos,
-    map_leap_relative_y, resolve_remote_origin, union_rect, Edge, PressedInputTracker, Seam,
+    compute_seams, map_controller_return_pos, resolve_remote_origin, union_rect, Edge,
+    PressedInputTracker, Seam,
+};
+#[cfg(windows)]
+use super::input_logic::{
+    detect_controller_edge, detect_controller_edge_seams, map_leap_relative_y,
 };
 use super::monitors::{get_local_monitors, MonitorDisplay};
 use super::protocol::{KvmPacket, Point, ScreenRect, TopologyConfig};

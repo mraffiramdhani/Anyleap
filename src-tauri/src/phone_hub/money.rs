@@ -1795,9 +1795,10 @@ pub fn print_harness_report(report: &HarnessReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::phone_hub::vault::dpapi_unprotect_with_entropy;
+    #[cfg(windows)]
     use crate::phone_hub::vault::{
-        dpapi_protect_with_entropy, dpapi_unprotect_with_entropy, HISTORY_VAULT_FILENAME,
-        TRANSACTIONS_VAULT_FILENAME,
+        dpapi_protect_with_entropy, HISTORY_VAULT_FILENAME, TRANSACTIONS_VAULT_FILENAME,
     };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
